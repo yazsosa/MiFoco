@@ -84,7 +84,8 @@ const initialState = {
       notes: [],
       folders: [],
       projects: [],
-      schedule: []
+      schedule: [],
+      shares: []
     }
   ],
 
@@ -93,7 +94,8 @@ const initialState = {
   notes: [],
   folders: [],
   projects: [],
-  schedule: []
+  schedule: [],
+  shares: []
 };
 
 let users = [];
@@ -304,7 +306,7 @@ function saveStates() {
       .filter(([userId]) => userId !== '__legacy__')
       .map(([userId, state]) => ({
         user_id: userId,
-        state: normalizeState(state),
+          state: normalizeState(state),
         updated_at: state?.updatedAt || new Date().toISOString()
       }));
 
@@ -386,6 +388,10 @@ function normalizeState(value) {
 
     schedule: Array.isArray(source.schedule)
       ? source.schedule
+      : [],
+
+    shares: Array.isArray(source.shares)
+      ? source.shares
       : []
   };
 
@@ -403,7 +409,8 @@ function normalizeState(value) {
     notes: base.notes,
     folders: base.folders,
     projects: base.projects,
-    schedule: base.schedule
+    schedule: base.schedule,
+    shares: base.shares
   };
 
   const activeStudyIdHint = source.activeStudyId ||
@@ -440,6 +447,9 @@ function normalizeState(value) {
           ? study.schedule
           : study?.id === activeStudyIdHint
           ? base.schedule
+          : [],
+        shares: Array.isArray(study?.shares)
+          ? study.shares
           : []
       }))
     : [legacyStudy];
@@ -465,7 +475,8 @@ function normalizeState(value) {
     notes: activeStudy.notes,
     folders: activeStudy.folders,
     projects: activeStudy.projects,
-    schedule: activeStudy.schedule
+    schedule: activeStudy.schedule,
+    shares: activeStudy.shares || base.shares
   };
 }
 
@@ -634,6 +645,100 @@ function validState(value) {
       typeof value.career === 'object'
     )
   );
+}
+
+function careerForShare(career = {}) {
+  return {
+    name: career.name || career.careerName || '',
+    institution: career.institution || career.universityName || '',
+    facultyName: career.facultyName || '',
+    periodLabel: career.periodLabel || '',
+    periodType: career.periodType || ''
+  };
+}
+
+function sharedPayload(state, share) {
+  const study = state.studyPlans?.find(
+    (item) => item.id === share.studyId
+  );
+
+  if (!study) {
+    return null;
+  }
+
+  const career = careerForShare(study.career);
+
+  if (share.kind === 'plan') {
+    const statuses = Array.isArray(study.career?.statuses)
+      ? study.career.statuses
+      : [];
+
+    return {
+      kind: 'plan',
+      title: study.title || career.name || 'Plan de estudios',
+      career,
+      subjects: (study.subjects || []).map((subject) => ({
+        name: subject.name || 'Materia sin nombre',
+        code: subject.code || '',
+        teacher: subject.teacher || '',
+        year: subject.year || '',
+        term: subject.term || '',
+        courseGrade: subject.courseGrade ?? null,
+        finalGrade: subject.finalGrade ?? null,
+        status: subject.status || 'pending',
+        statusLabel:
+          statuses.find((item) => item.id === subject.status)?.label ||
+          subject.status ||
+          'Pendiente'
+      }))
+    };
+  }
+
+  const subjectsById = new Map(
+    (study.subjects || []).map((subject) => [subject.id, subject.name])
+  );
+
+  return {
+    kind: 'schedule',
+    title: study.title || career.name || 'Horario semanal',
+    career,
+    schedule: (study.schedule || []).map((item) => ({
+      day: Number(item.day || 0),
+      start: item.start || '',
+      end: item.end || '',
+      title: subjectsById.get(item.subjectId) || item.title || 'Clase',
+      teacher: item.teacher || '',
+      room: item.room || ''
+    }))
+  };
+}
+
+function findPublicShare(token) {
+  for (const [userId, currentState] of Object.entries(userStates)) {
+    if (userId === '__legacy__') {
+      continue;
+    }
+
+    const state = normalizeState(currentState);
+    for (const study of state.studyPlans || []) {
+      const share = Array.isArray(study.shares)
+        ? study.shares.find((item) => item?.token === token)
+        : null;
+
+      if (!share || !['plan', 'schedule'].includes(share.kind)) continue;
+
+      const payload = sharedPayload(state, share);
+
+      if (payload) {
+        return {
+          ...payload,
+          createdAt: share.createdAt || ''
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 function safeFrontendPath(urlPath) {
@@ -1013,6 +1118,24 @@ const server = http.createServer(
       }
 
       if (
+        url.pathname.startsWith('/api/share/') &&
+        req.method === 'GET'
+      ) {
+        const token = decodeURIComponent(
+          url.pathname.slice('/api/share/'.length)
+        );
+        const shared = findPublicShare(token);
+
+        if (!shared) {
+          return sendJson(res, 404, {
+            error: 'El enlace compartido no existe o ya no está disponible.'
+          });
+        }
+
+        return sendJson(res, 200, shared);
+      }
+
+      if (
         url.pathname === '/api/share' &&
         req.method === 'POST'
       ) {
@@ -1020,10 +1143,50 @@ const server = http.createServer(
 
         if (!user) return;
 
-        return sendJson(res, 501, {
-          error:
-            'Los enlaces públicos se habilitarán con permisos de usuario.'
+        const body = await readBody(req);
+        const kind = String(body.kind || '');
+
+        if (!['plan', 'schedule'].includes(kind)) {
+          return sendJson(res, 400, {
+            error: 'Elegí si querés compartir el plan o el horario.'
+          });
+        }
+
+        const currentState = stateFor(user.id);
+        const study = currentState.studyPlans?.find(
+          (item) => item.id === body.studyId
+        ) || currentState.studyPlans?.find(
+          (item) => item.id === currentState.activeStudyId
+        );
+
+        if (!study) {
+          return sendJson(res, 400, {
+            error: 'No hay un estudio disponible para compartir.'
+          });
+        }
+
+        const share = {
+          token: randomBytes(24).toString('base64url'),
+          kind,
+          studyId: study.id,
+          createdAt: new Date().toISOString()
+        };
+
+        study.shares = Array.isArray(study.shares)
+          ? study.shares.filter((item) => item?.token)
+          : [];
+        study.shares.unshift(share);
+        study.shares = study.shares.slice(0, 20);
+
+        userStates[user.id] = normalizeState(currentState);
+        await saveStates();
+
+        return sendJson(res, 201, {
+          token: share.token,
+          kind: share.kind,
+          path: `/shared/${share.token}`
         });
+
       }
 
       if (url.pathname.startsWith('/api/')) {
@@ -1032,10 +1195,11 @@ const server = http.createServer(
         });
       }
 
-      return serveStatic(
-        res,
-        url.pathname
-      );
+      if (url.pathname.startsWith('/shared/')) {
+        return serveStatic(res, '/');
+      }
+
+      return serveStatic(res, url.pathname);
     } catch (error) {
       console.error(error);
 

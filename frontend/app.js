@@ -253,6 +253,228 @@ const safeExternalUrl = (value = '') => {
   return /^https?:\/\//i.test(url) ? url : '';
 };
 
+function sharedTokenFromLocation() {
+  const match = window.location.pathname.match(
+    /^\/shared\/([A-Za-z0-9_-]+)$/
+  );
+
+  return match?.[1] ||
+    new URLSearchParams(window.location.search).get('share') ||
+    '';
+}
+
+function sharedViewElement() {
+  let view = $('#shared-view');
+
+  if (!view) {
+    view = document.createElement('section');
+    view.id = 'shared-view';
+    view.className = 'shared-view hidden';
+    document.body.append(view);
+  }
+
+  return view;
+}
+
+function renderSharedError(message) {
+  const view = sharedViewElement();
+
+  $('#auth-view')?.classList.add('hidden');
+  $('#app-view')?.classList.add('hidden');
+  view.classList.remove('hidden');
+  view.innerHTML = `
+    <div class="shared-shell">
+      <div class="shared-brand">
+        <span class="brand-mark">MF</span>
+        <strong>MiFacu</strong>
+      </div>
+      <section class="shared-card shared-error">
+        <h1>Enlace no disponible</h1>
+        <p>${escapeHtml(message)}</p>
+        <a class="button" href="/">Ir a MiFacu</a>
+      </section>
+    </div>
+  `;
+}
+
+function renderSharedView(shared) {
+  const view = sharedViewElement();
+  const career = shared.career || {};
+  const careerLine = [
+    career.institution,
+    career.facultyName,
+    career.name,
+    career.periodLabel
+  ].filter(Boolean).join(' · ');
+
+  const subjects = Array.isArray(shared.subjects)
+    ? shared.subjects
+    : [];
+
+  const schedule = Array.isArray(shared.schedule)
+    ? shared.schedule
+    : [];
+
+  const content = shared.kind === 'plan'
+    ? `
+      <section class="shared-card">
+        <div class="shared-card-head">
+          <div>
+            <p class="eyebrow">Plan de estudios</p>
+            <h2>${escapeHtml(shared.title || 'Plan de estudios')}</h2>
+            <p class="muted">${escapeHtml(careerLine || 'Información académica')}</p>
+          </div>
+          <span class="shared-badge">Solo lectura</span>
+        </div>
+        <div class="shared-table-wrap">
+          <table class="shared-table">
+            <thead>
+              <tr>
+                <th>Materia</th>
+                <th>Año</th>
+                <th>Período</th>
+                <th>Estado</th>
+                <th>Nota cursada</th>
+                <th>Nota final</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${subjects.length
+                ? subjects.map((subject) => `
+                  <tr>
+                    <td>
+                      <strong>${escapeHtml(subject.name)}</strong>
+                      ${subject.code ? `<small>${escapeHtml(subject.code)}</small>` : ''}
+                    </td>
+                    <td>${escapeHtml(subject.year || '—')}</td>
+                    <td>${escapeHtml(subject.term || '—')}</td>
+                    <td>${escapeHtml(subject.statusLabel || 'Pendiente')}</td>
+                    <td>${escapeHtml(subject.courseGrade ?? '—')}</td>
+                    <td>${escapeHtml(subject.finalGrade ?? '—')}</td>
+                  </tr>
+                `).join('')
+                : '<tr><td colspan="6">Todavía no hay materias cargadas.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `
+    : `
+      <section class="shared-card">
+        <div class="shared-card-head">
+          <div>
+            <p class="eyebrow">Horario semanal</p>
+            <h2>${escapeHtml(shared.title || 'Horario semanal')}</h2>
+            <p class="muted">${escapeHtml(careerLine || 'Información académica')}</p>
+          </div>
+          <span class="shared-badge">Solo lectura</span>
+        </div>
+        <div class="shared-schedule">
+          ${WEEK_DAYS.map((day, dayIndex) => {
+            const entries = schedule
+              .filter((item) => Number(item.day) === dayIndex)
+              .sort((a, b) => String(a.start).localeCompare(String(b.start)));
+
+            return `
+              <article class="shared-day">
+                <h3>${day}</h3>
+                ${entries.length
+                  ? entries.map((item) => `
+                    <div class="shared-class">
+                      <strong>${escapeHtml(item.title)}</strong>
+                      <span>${escapeHtml(item.start || '--:--')} - ${escapeHtml(item.end || '--:--')}</span>
+                      ${item.teacher ? `<small>Docente: ${escapeHtml(item.teacher)}</small>` : ''}
+                      ${item.room ? `<small>Aula: ${escapeHtml(item.room)}</small>` : ''}
+                    </div>
+                  `).join('')
+                  : '<p class="shared-empty">Sin clases</p>'}
+              </article>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
+
+  document.title = `${shared.title || 'Compartido'} · MiFacu`;
+  $('#auth-view')?.classList.add('hidden');
+  $('#app-view')?.classList.add('hidden');
+  view.classList.remove('hidden');
+  view.innerHTML = `
+    <div class="shared-shell">
+      <div class="shared-brand">
+        <span class="brand-mark">MF</span>
+        <strong>MiFacu</strong>
+      </div>
+      ${content}
+      <p class="shared-footnote">Este contenido fue compartido como solo lectura.</p>
+    </div>
+  `;
+}
+
+async function bootShared(token) {
+  const view = sharedViewElement();
+  view.classList.remove('hidden');
+  view.innerHTML = '<div class="shared-shell"><p class="muted">Cargando contenido compartido...</p></div>';
+
+  try {
+    const shared = await api(`/api/share/${encodeURIComponent(token)}`);
+    renderSharedView(shared);
+  } catch (error) {
+    renderSharedError(error.message);
+  }
+}
+
+async function createShare(kind) {
+  const result = await api('/api/share', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind,
+      studyId: state.activeStudyId
+    })
+  });
+
+  const link = new URL(result.path, window.location.origin).href;
+  const label = kind === 'plan'
+    ? 'plan de estudios'
+    : 'horario semanal';
+
+  openDialog(
+    `Compartir ${label}`,
+    `
+      <p class="muted">Cualquiera que tenga este enlace podrá verlo, pero no podrá modificarlo.</p>
+      <div class="share-link-row">
+        <input class="input" id="share-link" readonly value="${escapeHtml(link)}">
+        <button class="button" type="button" data-action="copy-share-link">Copiar</button>
+      </div>
+      <small class="muted">No incluye tus apuntes, proyectos, eventos ni datos de acceso.</small>
+    `
+  );
+}
+
+async function copyShareLink() {
+  const input = $('#share-link');
+
+  if (!input) {
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch {
+    input.select();
+    document.execCommand('copy');
+  }
+
+  const button = document.querySelector('[data-action="copy-share-link"]');
+
+  if (button) {
+    button.textContent = 'Copiado';
+    setTimeout(() => {
+      button.textContent = 'Copiar';
+    }, 1800);
+  }
+}
+
 function sanitizeRichText(value = '') {
   const parser = new DOMParser();
   const documentFragment = parser.parseFromString(
@@ -490,7 +712,8 @@ function ensureCareer() {
         notes: legacyNotes,
         folders: [],
         projects: [],
-        schedule: legacySchedule
+        schedule: legacySchedule,
+        shares: []
       }
     ];
   }
@@ -529,6 +752,9 @@ function ensureCareer() {
       ? study.schedule
       : study?.id === activeStudyIdHint
       ? legacySchedule
+      : [],
+    shares: Array.isArray(study?.shares)
+      ? study.shares
       : []
   }));
 
@@ -565,6 +791,7 @@ function ensureCareer() {
   state.folders = activeStudy.folders;
   state.projects = activeStudy.projects;
   state.schedule = activeStudy.schedule;
+  state.shares = activeStudy.shares || [];
 }
 
 function needsAcademicSetup() {
@@ -614,6 +841,7 @@ function syncActiveStudy() {
   activeStudy.folders = state.folders;
   activeStudy.projects = state.projects;
   activeStudy.schedule = state.schedule;
+  activeStudy.shares = state.shares || [];
 }
 
 function activeStudy() {
@@ -1413,9 +1641,14 @@ function ensureSchedulePage() {
               <h2>Horario semanal</h2>
               <p class="lead">Organiza tus clases por dia y horario.</p>
             </div>
-            <button class="button primary" data-action="new-schedule-item">
-              + Agregar clase
-            </button>
+            <div class="page-head-actions">
+              <button class="button" data-action="share-schedule">
+                Compartir horario
+              </button>
+              <button class="button primary" data-action="new-schedule-item">
+                + Agregar clase
+              </button>
+            </div>
           </div>
 
           <section class="panel weekly-schedule-panel">
@@ -1450,6 +1683,30 @@ function removeSharedSection() {
   });
 
   $('#page-shared')?.remove();
+}
+
+function ensureShareControls() {
+  const pageHead = $('#page-plan .page-head');
+  const newSubjectButton = pageHead?.querySelector(
+    '[data-action="new-subject"]'
+  );
+
+  if (
+    pageHead &&
+    newSubjectButton &&
+    !pageHead.querySelector('[data-action="share-plan"]')
+  ) {
+    const actions = document.createElement('div');
+    actions.className = 'page-head-actions';
+
+    const shareButton = document.createElement('button');
+    shareButton.className = 'button';
+    shareButton.dataset.action = 'share-plan';
+    shareButton.textContent = 'Compartir plan';
+
+    pageHead.append(actions);
+    actions.append(shareButton, newSubjectButton);
+  }
 }
 
 function scheduleSubjectName(item) {
@@ -1683,6 +1940,7 @@ function renderAll() {
 
   removeSharedSection();
   ensureSchedulePage();
+  ensureShareControls();
   ensureCareer();
   paintIdentity();
   renderDashboard();
@@ -4165,6 +4423,18 @@ document.addEventListener(
     }
 
     try {
+      if (action === 'share-plan') {
+        await createShare('plan');
+      }
+
+      if (action === 'share-schedule') {
+        await createShare('schedule');
+      }
+
+      if (action === 'copy-share-link') {
+        await copyShareLink();
+      }
+
       if (action === 'new-subject') {
         openSubjectForm();
       }
@@ -4610,4 +4880,10 @@ async function boot() {
   }
 }
 
-boot();
+const sharedToken = sharedTokenFromLocation();
+
+if (sharedToken) {
+  bootShared(sharedToken);
+} else {
+  boot();
+}

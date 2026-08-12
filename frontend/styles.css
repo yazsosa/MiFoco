@@ -1854,3 +1854,187 @@ dialog::backdrop {
     min-width: 720px;
   }
 }
+
+.shared-view {
+  min-height: 100vh;
+  padding: 32px 20px 48px;
+  background: var(--soft);
+}
+
+.shared-shell {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.shared-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+  color: var(--ink);
+  font-size: 22px;
+}
+
+.shared-brand .brand-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 15px;
+}
+
+.shared-card {
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.shared-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 22px;
+}
+
+.shared-card-head h2 {
+  margin: 0 0 7px;
+}
+
+.shared-badge {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.shared-table-wrap {
+  overflow-x: auto;
+}
+
+.shared-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+}
+
+.shared-table th,
+.shared-table td {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.shared-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.shared-table td small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.shared-schedule {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(130px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.shared-day {
+  min-height: 180px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.shared-day h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.shared-class {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 8px;
+  padding: 9px;
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.shared-class span,
+.shared-class small,
+.shared-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shared-empty {
+  margin: 0;
+}
+
+.shared-footnote {
+  margin: 14px 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.shared-error {
+  max-width: 620px;
+  margin: 70px auto;
+  text-align: center;
+}
+
+.shared-error h1 {
+  margin-top: 0;
+}
+
+.share-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 10px;
+}
+
+.share-link-row .input {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .shared-view {
+    padding: 20px 12px 32px;
+  }
+
+  .shared-card {
+    padding: 16px;
+  }
+
+  .shared-card-head {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .shared-schedule {
+    grid-template-columns: repeat(7, minmax(125px, 1fr));
+  }
+
+  .share-link-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
