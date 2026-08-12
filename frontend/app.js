@@ -2797,9 +2797,6 @@ function renderNotes() {
   const filter =
     $('#note-filter')?.value || 'all';
 
-  const folderFilter =
-    $('#note-folder-filter')?.value || 'all';
-
   const noteFilter = $('#note-filter');
 
   if (
@@ -2820,20 +2817,6 @@ function renderNotes() {
     );
   }
 
-  const folderFilterElement = $('#note-folder-filter');
-  const folderNames = [...new Set(
-    state.notes
-      .map((note) => note.folder || '')
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, 'es'));
-
-  if (folderFilterElement) {
-    const currentFolder = folderFilterElement.value;
-    folderFilterElement.innerHTML = '<option value="all">Todas las unidades</option>' +
-      folderNames.map((folder) => `<option value="${escapeHtml(folder)}">${escapeHtml(folder)}</option>`).join('');
-    folderFilterElement.value = folderNames.includes(currentFolder) ? currentFolder : 'all';
-  }
-
   const notes = state.notes.filter(
     (note) =>
       (
@@ -2847,10 +2830,6 @@ function renderNotes() {
       (
         filter === 'all' ||
         note.subjectId === filter
-      ) &&
-      (
-        folderFilter === 'all' ||
-        note.folder === folderFilter
       )
   );
 
@@ -5673,8 +5652,7 @@ document.addEventListener(
       [
         'subject-filter',
         'event-filter',
-        'note-filter',
-        'note-folder-filter'
+        'note-filter'
       ].includes(id)
     ) {
       renderAll();
