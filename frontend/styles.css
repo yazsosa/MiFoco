@@ -1013,6 +1013,15 @@ img {
   font-weight: 650;
 }
 
+.material-content-editor {
+  min-height: 220px;
+  resize: vertical;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
 .color-row {
   display: flex;
   align-items: center;

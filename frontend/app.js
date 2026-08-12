@@ -2814,7 +2814,7 @@ function renderNotes() {
         <div class="note-meta">
           ${note.folder ? `<span class="note-path">${escapeHtml(subjectName(note.subjectId))} &gt; ${escapeHtml(note.folder)}</span>` : escapeHtml(subjectName(note.subjectId))}
           ${(note.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
-          ${note.type !== 'text' ? `<button class="text-button" data-action="edit-note" data-id="${note.id}">Editar</button>` : ''}
+          <button class="text-button" data-action="edit-note" data-id="${note.id}">Editar</button>
           ${note.type === 'file' && note.fileData ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Exportar archivo</button>` : ''}
           <button class="text-button" data-action="delete-note" data-id="${note.id}">Eliminar</button>
         </div>
@@ -4183,9 +4183,14 @@ function openEventForm() {
   );
 }
 
-function openNoteForm() {
+function openNoteForm(noteId = null) {
+  editingNoteId = noteId;
+  const existing = noteId
+    ? state.notes.find((note) => note.id === noteId)
+    : null;
+
   openDialog(
-    'Nuevo apunte',
+    existing ? 'Editar apunte' : 'Nuevo apunte',
     `
       <form id="note-form">
         <div class="form-grid">
@@ -4198,6 +4203,7 @@ function openNoteForm() {
               class="input"
               id="note-title"
               required
+              value="${escapeHtml(existing?.title || '')}"
             >
           </div>
 
@@ -4211,7 +4217,7 @@ function openNoteForm() {
               id="note-subject"
               required
             >
-              ${subjectOptions()}
+              ${subjectOptions(existing?.subjectId || '')}
             </select>
           </div>
 
@@ -4252,7 +4258,7 @@ function openNoteForm() {
                 role="textbox"
                 aria-multiline="true"
                 data-placeholder="Escribí tu apunte acá..."
-              ></div>
+              >${existing?.body || ''}</div>
             </div>
           </div>
 
@@ -4314,6 +4320,46 @@ function openNoteForm() {
 
   $('#note-type')?.closest('.field')?.remove();
   $('#note-file')?.closest('.field')?.remove();
+  $('#note-tags').value = (existing?.tags || []).join(', ');
+  $('#note-folder').value = existing?.folder || '';
+}
+
+function isEditableTextMaterial(note) {
+  if (!note || note.type !== 'file') return false;
+  const name = String(note.fileName || '').toLowerCase();
+  const type = String(note.fileType || '').toLowerCase();
+  return /\.(txt|md|csv|json|xml|html|css|js|ts|yaml|yml)$/i.test(name) ||
+    type.startsWith('text/') ||
+    ['application/json', 'application/xml'].includes(type);
+}
+
+function isEditableTextFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  return /\.(txt|md|csv|json|xml|html|css|js|ts|yaml|yml)$/i.test(name) ||
+    type.startsWith('text/') ||
+    ['application/json', 'application/xml'].includes(type);
+}
+
+function decodeTextDataUrl(dataUrl = '') {
+  const value = String(dataUrl);
+  const comma = value.indexOf(',');
+  if (comma < 0) return '';
+  const metadata = value.slice(0, comma);
+  const data = value.slice(comma + 1);
+  try {
+    if (/;base64/i.test(metadata)) {
+      return decodeURIComponent(escape(window.atob(data)));
+    }
+    return decodeURIComponent(data);
+  } catch {
+    return '';
+  }
+}
+
+function textDataUrl(value, fileType = 'text/plain') {
+  return `data:${fileType || 'text/plain'};charset=utf-8,${encodeURIComponent(value)}`;
 }
 
 function openMaterialForm(noteId = null) {
@@ -4324,6 +4370,10 @@ function openMaterialForm(noteId = null) {
     : null;
 
   const isFile = existing?.type !== 'link';
+  const editableText = isEditableTextMaterial(existing);
+  const editableTextContent = editableText
+    ? decodeTextDataUrl(existing.fileData)
+    : '';
 
   openDialog(
     existing ? 'Editar material' : 'Agregar material',
@@ -4351,8 +4401,14 @@ function openMaterialForm(noteId = null) {
 
         <div class="field ${isFile ? '' : 'hidden'}" id="material-file-field">
           <label for="material-file">Archivo</label>
-          <input class="input" id="material-file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,image/*">
-          <small>PDF, imágenes y documentos. Máximo 10 MB.</small>
+          <input class="input" id="material-file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.csv,.json,.xml,.html,.css,.js,.ts,.yaml,.yml,image/*">
+          <small>${existing ? 'Elegí otro archivo si querés reemplazar el actual.' : 'PDF, imágenes y documentos. Máximo 10 MB.'}</small>
+        </div>
+
+        <div class="field ${editableText ? '' : 'hidden'}" id="material-content-field" data-editable-text="${editableText ? 'true' : 'false'}">
+          <label for="material-content">Contenido del archivo</label>
+          <textarea class="input material-content-editor" id="material-content" rows="12" placeholder="Escribí el contenido del archivo">${escapeHtml(editableTextContent)}</textarea>
+          <small>Disponible para archivos de texto. Los PDF y DOCX se reemplazan subiendo una nueva versión.</small>
         </div>
 
         <div class="field ${existing?.type === 'link' ? '' : 'hidden'}" id="material-link-field">
@@ -4478,8 +4534,8 @@ async function submitNote() {
     state.folders.push(folder);
   }
 
-  state.notes.unshift({
-    id: `n-${crypto.randomUUID()}`,
+  const updated = {
+    id: editingNoteId || `n-${crypto.randomUUID()}`,
     title: $('#note-title').value.trim(),
     subjectId: $('#note-subject').value,
     type: 'text',
@@ -4491,10 +4547,19 @@ async function submitNote() {
       .map((tag) => tag.trim())
       .filter(Boolean),
     folder,
-    createdAt: new Date().toISOString().slice(0, 10)
-  });
+    createdAt: state.notes.find((note) => note.id === editingNoteId)?.createdAt || new Date().toISOString().slice(0, 10),
+    updatedAt: new Date().toISOString()
+  };
+
+  const existingIndex = state.notes.findIndex((note) => note.id === editingNoteId);
+  if (existingIndex >= 0) {
+    state.notes[existingIndex] = { ...state.notes[existingIndex], ...updated };
+  } else {
+    state.notes.unshift(updated);
+  }
 
   await save();
+  editingNoteId = null;
   closeDialog();
   renderAll();
 }
@@ -4506,6 +4571,11 @@ async function submitMaterial() {
   const existing = editingNoteId
     ? state.notes.find((note) => note.id === editingNoteId)
     : null;
+  const materialContent = $('#material-content')?.value;
+  const editingTextContent =
+    kind === 'file' &&
+    $('#material-content-field')?.dataset.editableText === 'true' &&
+    materialContent !== undefined;
 
   if (kind === 'file' && !file && !existing?.fileData) {
     throw new Error('Elegí un archivo para subir.');
@@ -4526,6 +4596,10 @@ async function submitMaterial() {
   }
 
   const complete = async (fileData = existing?.fileData || '') => {
+    const nextFileData = editingTextContent
+      ? textDataUrl(materialContent, existing.fileType || 'text/plain')
+      : fileData;
+
     const updated = {
       id: existing?.id || `n-${crypto.randomUUID()}`,
       title: $('#material-title').value.trim(),
@@ -4535,12 +4609,14 @@ async function submitMaterial() {
       fileName: kind === 'file'
         ? file?.name || existing?.fileName || ''
         : '',
-      fileData: kind === 'file' ? fileData : '',
+      fileData: kind === 'file' ? nextFileData : '',
       fileType: kind === 'file'
         ? file?.type || existing?.fileType || ''
         : '',
       fileSize: kind === 'file'
-        ? file?.size || existing?.fileSize || 0
+        ? editingTextContent
+          ? new Blob([materialContent]).size
+          : file?.size || existing?.fileSize || 0
         : 0,
       tags: $('#material-tags').value
         .split(',')
@@ -4962,7 +5038,9 @@ document.addEventListener(
           (item) => item.id === button.dataset.id
         );
 
-        if (note?.type === 'link' || note?.type === 'file') {
+        if (note?.type === 'text') {
+          openNoteForm(note.id);
+        } else if (note?.type === 'link' || note?.type === 'file') {
           openMaterialForm(note.id);
         }
       }
@@ -5221,6 +5299,24 @@ document.addEventListener(
       const isFile = event.target.value === 'file';
       $('#material-file-field')?.classList.toggle('hidden', !isFile);
       $('#material-link-field')?.classList.toggle('hidden', isFile);
+    }
+
+    if (id === 'material-file') {
+      const file = event.target.files?.[0];
+      const contentField = $('#material-content-field');
+      const content = $('#material-content');
+
+      if (contentField && content) {
+        const editable = isEditableTextFile(file);
+        contentField.classList.toggle('hidden', !editable);
+        contentField.dataset.editableText = editable ? 'true' : 'false';
+
+        if (editable && file) {
+          content.value = await file.text();
+        } else if (!editable) {
+          content.value = '';
+        }
+      }
     }
 
     if (id === 'partial-type') {
