@@ -85,6 +85,7 @@ const initialState = {
       folders: [],
       projects: [],
       schedule: [],
+      partials: [],
       shares: []
     }
   ],
@@ -390,6 +391,10 @@ function normalizeState(value) {
       ? source.schedule
       : [],
 
+    partials: Array.isArray(source.partials)
+      ? source.partials
+      : [],
+
     shares: Array.isArray(source.shares)
       ? source.shares
       : []
@@ -410,6 +415,7 @@ function normalizeState(value) {
     folders: base.folders,
     projects: base.projects,
     schedule: base.schedule,
+    partials: base.partials,
     shares: base.shares
   };
 
@@ -448,6 +454,9 @@ function normalizeState(value) {
           : study?.id === activeStudyIdHint
           ? base.schedule
           : [],
+        partials: Array.isArray(study?.partials)
+          ? study.partials
+          : [],
         shares: Array.isArray(study?.shares)
           ? study.shares
           : []
@@ -476,6 +485,7 @@ function normalizeState(value) {
     folders: activeStudy.folders,
     projects: activeStudy.projects,
     schedule: activeStudy.schedule,
+    partials: activeStudy.partials || base.partials,
     shares: activeStudy.shares || base.shares
   };
 }
@@ -635,6 +645,10 @@ function validState(value) {
     Array.isArray(value.subjects) &&
     Array.isArray(value.events) &&
     Array.isArray(value.notes) &&
+    (
+      !value.partials ||
+      Array.isArray(value.partials)
+    ) &&
     Array.isArray(value.studyPlans) &&
     (
       !value.settings ||

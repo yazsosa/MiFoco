@@ -1861,6 +1861,79 @@ dialog::backdrop {
   background: var(--soft);
 }
 
+.partials-list {
+  display: grid;
+  gap: 10px;
+}
+
+.partial-card {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.partial-card h3,
+.partial-card p {
+  margin: 0;
+}
+
+.partial-card h3 {
+  font-size: 16px;
+}
+
+.partial-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.partial-meta span + span::before {
+  margin-right: 8px;
+  content: '·';
+}
+
+.partial-card-grade {
+  min-width: 66px;
+  text-align: center;
+}
+
+.partial-card-grade small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.partial-card-grade strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 25px;
+}
+
+.partial-card-actions {
+  display: flex;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  .partial-card {
+    grid-template-columns: 1fr auto;
+  }
+
+  .partial-card-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+
 .shared-shell {
   width: min(1120px, 100%);
   margin: 0 auto;

@@ -208,6 +208,7 @@ const PAGE_NAMES = new Set([
   'dashboard',
   'plan',
   'calendar',
+  'partials',
   'schedule',
   'notes',
   'projects',
@@ -711,9 +712,10 @@ function ensureCareer() {
         events: legacyEvents,
         notes: legacyNotes,
         folders: [],
-        projects: [],
-        schedule: legacySchedule,
-        shares: []
+    projects: [],
+    schedule: legacySchedule,
+    partials: [],
+    shares: []
       }
     ];
   }
@@ -753,6 +755,9 @@ function ensureCareer() {
       : study?.id === activeStudyIdHint
       ? legacySchedule
       : [],
+    partials: Array.isArray(study?.partials)
+      ? study.partials
+      : [],
     shares: Array.isArray(study?.shares)
       ? study.shares
       : []
@@ -791,6 +796,7 @@ function ensureCareer() {
   state.folders = activeStudy.folders;
   state.projects = activeStudy.projects;
   state.schedule = activeStudy.schedule;
+  state.partials = activeStudy.partials || [];
   state.shares = activeStudy.shares || [];
 }
 
@@ -841,6 +847,7 @@ function syncActiveStudy() {
   activeStudy.folders = state.folders;
   activeStudy.projects = state.projects;
   activeStudy.schedule = state.schedule;
+  activeStudy.partials = state.partials || [];
   activeStudy.shares = state.shares || [];
 }
 
@@ -1596,6 +1603,7 @@ function navigate(page, { updateUrl = true } = {}) {
       dashboard: 'Inicio',
       plan: 'Plan de estudios',
       calendar: 'Calendario',
+      partials: 'Parciales',
       schedule: 'Horario semanal',
       notes: 'Apuntes',
       projects: 'Proyectos',
@@ -1675,6 +1683,181 @@ function ensureSchedulePage() {
       '<button data-page="schedule">Horario semanal</button>'
     );
   }
+}
+
+function ensurePartialsPage() {
+  const content = $('.content');
+
+  if (!content) return;
+
+  if (!$('#page-partials')) {
+    content.insertAdjacentHTML('beforeend', `
+      <section class="page" id="page-partials">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Evaluaciones</p>
+            <h2>Parciales</h2>
+            <p class="lead">Cargá las notas que vas obteniendo en cada evaluación.</p>
+          </div>
+          <button class="button primary" data-action="new-partial">+ Agregar parcial</button>
+        </div>
+        <section class="panel">
+          <div id="partials-list" class="partials-list"></div>
+        </section>
+      </section>
+    `);
+  }
+
+  const organizeGroup = $$('.top-menu .menu-group')[0];
+  const submenu = organizeGroup?.querySelector('.submenu');
+
+  if (submenu && !submenu.querySelector('[data-page="partials"]')) {
+    submenu.insertAdjacentHTML(
+      'beforeend',
+      '<button data-page="partials">Parciales</button>'
+    );
+  }
+}
+
+function renderPartials() {
+  const list = $('#partials-list');
+
+  if (!list || !state) return;
+
+  const partials = Array.isArray(state.partials)
+    ? [...state.partials].sort((a, b) =>
+        String(b.date || '').localeCompare(String(a.date || ''))
+      )
+    : [];
+
+  list.innerHTML = partials.length
+    ? partials.map((partial) => `
+        <article class="partial-card">
+          <div class="partial-card-main">
+            <p class="eyebrow">${escapeHtml(partial.title || 'Parcial')}</p>
+            <h3>${escapeHtml(subjectName(partial.subjectId))}</h3>
+            <div class="partial-meta">
+              <span>${partial.date ? escapeHtml(longDate(partial.date)) : 'Sin fecha'}</span>
+              ${partial.attempt ? `<span>${escapeHtml(partial.attempt)}</span>` : ''}
+              ${partial.note ? `<span>${escapeHtml(partial.note)}</span>` : ''}
+            </div>
+          </div>
+          <div class="partial-card-grade">
+            <small>Nota</small>
+            <strong>${partial.grade ?? '—'}</strong>
+          </div>
+          <div class="partial-card-actions">
+            <button class="text-button" data-action="edit-partial" data-id="${escapeHtml(partial.id)}">Editar</button>
+            <button class="text-button danger-button" data-action="delete-partial" data-id="${escapeHtml(partial.id)}">Eliminar</button>
+          </div>
+        </article>
+      `).join('')
+    : '<div class="empty">Todavía no hay parciales cargados.</div>';
+}
+
+function openPartialForm(id = null) {
+  const partial = id
+    ? state.partials.find((item) => item.id === id)
+    : {
+        title: 'Parcial',
+        subjectId: '',
+        date: '',
+        attempt: 'Primer parcial',
+        grade: '',
+        note: ''
+      };
+
+  if (!partial) return;
+
+  openDialog(
+    id ? 'Editar parcial' : 'Agregar parcial',
+    `
+      <form id="partial-form">
+        <div class="field">
+          <label for="partial-title">Nombre de la evaluación</label>
+          <input class="input" id="partial-title" required value="${escapeHtml(partial.title || '')}" placeholder="Por ejemplo: Parcial 1">
+        </div>
+        <div class="field">
+          <label for="partial-subject">Materia</label>
+          <select class="select" id="partial-subject" required>
+            <option value="">Elegí una materia</option>
+            ${subjectOptions(partial.subjectId || '')}
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="partial-date">Fecha</label>
+            <input class="input" id="partial-date" type="date" value="${escapeHtml(partial.date || '')}">
+          </div>
+          <div class="field">
+            <label for="partial-attempt">Instancia</label>
+            <input class="input" id="partial-attempt" value="${escapeHtml(partial.attempt || '')}" placeholder="Primer parcial">
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="partial-grade">Nota</label>
+            <input class="input" id="partial-grade" type="number" min="0" max="10" step="0.01" value="${escapeHtml(partial.grade ?? '')}" placeholder="Todavía no cargada">
+          </div>
+          <div class="field">
+            <label for="partial-note">Observación (opcional)</label>
+            <input class="input" id="partial-note" value="${escapeHtml(partial.note || '')}" placeholder="Temas o comentarios">
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">Cancelar</button>
+          <button class="button primary">Guardar parcial</button>
+        </div>
+      </form>
+    `
+  );
+
+  $('#partial-form').dataset.id = id || '';
+}
+
+async function submitPartial() {
+  const gradeValue = $('#partial-grade').value.trim();
+  const grade = gradeValue === '' ? null : numberOrNull(gradeValue);
+
+  if (gradeValue !== '' && (grade === null || grade < 0 || grade > 10)) {
+    throw new Error('La nota debe estar entre 0 y 10.');
+  }
+
+  const id = $('#partial-form').dataset.id;
+  const partial = {
+    id: id || `partial-${crypto.randomUUID()}`,
+    title: $('#partial-title').value.trim(),
+    subjectId: $('#partial-subject').value,
+    date: $('#partial-date').value,
+    attempt: $('#partial-attempt').value.trim(),
+    grade,
+    note: $('#partial-note').value.trim()
+  };
+
+  const index = state.partials.findIndex((item) => item.id === id);
+
+  if (index >= 0) {
+    state.partials[index] = partial;
+  } else {
+    state.partials.unshift(partial);
+  }
+
+  await save();
+  closeDialog();
+  renderAll();
+  navigate('partials');
+}
+
+async function deletePartial(id) {
+  const partial = state.partials.find((item) => item.id === id);
+
+  if (!partial || !window.confirm(`¿Querés eliminar "${partial.title}"?`)) {
+    return;
+  }
+
+  state.partials = state.partials.filter((item) => item.id !== id);
+  await save();
+  renderAll();
 }
 
 function removeSharedSection() {
@@ -1940,12 +2123,14 @@ function renderAll() {
 
   removeSharedSection();
   ensureSchedulePage();
+  ensurePartialsPage();
   ensureShareControls();
   ensureCareer();
   paintIdentity();
   renderDashboard();
   renderPlan();
   renderCalendar();
+  renderPartials();
   renderSchedule();
   renderNotes();
   renderProjects();
@@ -4473,6 +4658,18 @@ document.addEventListener(
         openEventForm();
       }
 
+      if (action === 'new-partial') {
+        openPartialForm();
+      }
+
+      if (action === 'edit-partial') {
+        openPartialForm(button.dataset.id);
+      }
+
+      if (action === 'delete-partial') {
+        await deletePartial(button.dataset.id);
+      }
+
       if (action === 'new-schedule-item') {
         openScheduleForm();
       }
@@ -4671,6 +4868,10 @@ document.addEventListener(
 
       if (event.target.id === 'event-form') {
         await submitEvent();
+      }
+
+      if (event.target.id === 'partial-form') {
+        await submitPartial();
       }
 
       if (event.target.id === 'schedule-form') {
