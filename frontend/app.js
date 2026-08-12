@@ -43,8 +43,9 @@ const OTHER = '__other__';
 const PARTIAL_TYPES = [
   ['partial1', 'Parcial 1'],
   ['partial2', 'Parcial 2'],
-  ['partial3', 'Parcial 3'],
-  ['recovery', 'Recuperatorio'],
+  ['recovery1', 'Recuperatorio 1'],
+  ['recovery2', 'Recuperatorio 2'],
+  ['flotante', 'Flotante'],
   ['other', 'Otra evaluación']
 ];
 
@@ -211,6 +212,7 @@ let editingProjectId = null;
 let editingScheduleId = null;
 let editingNoteId = null;
 let notificationTimer = null;
+let sharedPayloadForImport = null;
 
 const PAGE_NAMES = new Set([
   'dashboard',
@@ -324,6 +326,8 @@ function renderSharedView(shared) {
     ? shared.schedule
     : [];
 
+  sharedPayloadForImport = shared;
+
   const content = shared.kind === 'plan'
     ? `
       <section class="shared-card">
@@ -334,6 +338,12 @@ function renderSharedView(shared) {
             <p class="muted">${escapeHtml(careerLine || 'Información académica')}</p>
           </div>
           <span class="shared-badge">Solo lectura</span>
+        </div>
+        <div class="shared-import-actions">
+          <button class="button primary" type="button" data-action="save-shared">
+            Guardar en mi MiFacu
+          </button>
+          <small id="shared-import-status" class="muted">Se agregará a tu estudio activo sin borrar tus datos.</small>
         </div>
         <div class="shared-table-wrap">
           <table class="shared-table">
@@ -377,6 +387,12 @@ function renderSharedView(shared) {
             <p class="muted">${escapeHtml(careerLine || 'Información académica')}</p>
           </div>
           <span class="shared-badge">Solo lectura</span>
+        </div>
+        <div class="shared-import-actions">
+          <button class="button primary" type="button" data-action="save-shared">
+            Guardar en mi MiFacu
+          </button>
+          <small id="shared-import-status" class="muted">Se agregará a tu estudio activo sin borrar tus datos.</small>
         </div>
         <div class="shared-schedule">
           ${WEEK_DAYS.map((day, dayIndex) => {
@@ -430,6 +446,140 @@ async function bootShared(token) {
     renderSharedView(shared);
   } catch (error) {
     renderSharedError(error.message);
+  }
+}
+
+function sharedCareerValues(career = {}) {
+  return {
+    universityName: career.institution || '',
+    institution: career.institution || '',
+    facultyName: career.facultyName || '',
+    careerName: career.name || '',
+    name: career.name || '',
+    periodLabel: career.periodLabel || 'Período',
+    periodType: career.periodType || 'personalizado'
+  };
+}
+
+function importedSubjectId(subject) {
+  const name = String(subject?.name || '').trim().toLowerCase();
+  const code = String(subject?.code || '').trim().toLowerCase();
+
+  const existing = state.subjects.find((item) => {
+    const sameCode = code && String(item.code || '').trim().toLowerCase() === code;
+    const sameName = name && String(item.name || '').trim().toLowerCase() === name;
+    return sameCode || sameName;
+  });
+
+  if (existing) return existing.id;
+
+  const created = {
+    id: `s-${crypto.randomUUID()}`,
+    name: subject?.name || 'Materia sin nombre',
+    code: subject?.code || '',
+    teacher: subject?.teacher || '',
+    year: Number(subject?.year) || 1,
+    term: subject?.term || '',
+    courseGrade: subject?.courseGrade ?? null,
+    finalGrade: subject?.finalGrade ?? null,
+    status: subject?.status || 'pending'
+  };
+
+  state.subjects.push(created);
+  return created.id;
+}
+
+async function importSharedPayload(shared) {
+  if (!shared || !state) return;
+
+  ensureCareer();
+  const active = activeStudy();
+
+  if (!active) {
+    throw new Error('No hay un estudio activo para guardar este contenido.');
+  }
+
+  if (needsAcademicSetup() && shared.career) {
+    state.career = {
+      ...state.career,
+      ...sharedCareerValues(shared.career)
+    };
+    active.career = state.career;
+    active.title = state.career.name || active.title;
+  }
+
+  if (shared.kind === 'plan') {
+    (shared.subjects || []).forEach((subject) => {
+      importedSubjectId(subject);
+    });
+  }
+
+  if (shared.kind === 'schedule') {
+    (shared.schedule || []).forEach((item) => {
+      const title = String(item.title || 'Clase').trim();
+      const subjectId = importedSubjectId({ name: title });
+      const duplicate = state.schedule.some((entry) =>
+        Number(entry.day) === Number(item.day) &&
+        String(entry.start || '') === String(item.start || '') &&
+        String(entry.end || '') === String(item.end || '') &&
+        scheduleSubjectName(entry).toLowerCase() === title.toLowerCase()
+      );
+
+      if (!duplicate) {
+        state.schedule.push({
+          id: `schedule-${crypto.randomUUID()}`,
+          title,
+          subjectId,
+          day: Number(item.day) || 0,
+          start: item.start || '08:00',
+          end: item.end || '10:00',
+          teacher: item.teacher || '',
+          room: item.room || '',
+          updatedAt: new Date().toISOString()
+        });
+      }
+    });
+  }
+
+  await save();
+  renderAll();
+}
+
+async function saveSharedToAccount() {
+  if (!sharedPayloadForImport) return;
+
+  const auth = await api('/api/auth/status');
+
+  if (!auth.authenticated || !state) {
+    localStorage.setItem(
+      'mifacu-pending-share',
+      JSON.stringify(sharedPayloadForImport)
+    );
+    window.location.href = '/';
+    return;
+  }
+
+  await importSharedPayload(sharedPayloadForImport);
+  const status = $('#shared-import-status');
+
+  if (status) {
+    status.textContent = 'Guardado correctamente en tu estudio activo.';
+  }
+}
+
+async function consumePendingSharedPayload() {
+  const raw = localStorage.getItem('mifacu-pending-share');
+
+  if (!raw || !state) return;
+
+  localStorage.removeItem('mifacu-pending-share');
+
+  try {
+    const shared = JSON.parse(raw);
+    await importSharedPayload(shared);
+    navigate(shared.kind === 'schedule' ? 'schedule' : 'plan');
+  } catch (error) {
+    alert(`No se pudo guardar el contenido compartido: ${error.message}`);
   }
 }
 
@@ -1532,6 +1682,7 @@ async function submitAuth() {
     }
   );
   renderAll();
+  await consumePendingSharedPayload();
   checkNotifications();
 
   clearInterval(notificationTimer);
@@ -1755,7 +1906,6 @@ function renderPartials() {
             <h3>${escapeHtml(subjectName(partial.subjectId))}</h3>
             <div class="partial-meta">
               <span>${partial.date ? escapeHtml(longDate(partial.date)) : 'Sin fecha'}</span>
-              ${partial.attempt ? `<span>${escapeHtml(partial.attempt)}</span>` : ''}
               ${partial.note ? `<span>${escapeHtml(partial.note)}</span>` : ''}
             </div>
           </div>
@@ -1779,8 +1929,10 @@ function partialTypeValue(partial = {}) {
 
   const title = String(partial.title || '').toLowerCase();
 
-  if (title.includes('recuper')) return 'recovery';
-  if (title.includes('tercer') || title.includes('3')) return 'partial3';
+  if (title.includes('flotant')) return 'flotante';
+  if (title.includes('recuper') && title.includes('2')) return 'recovery2';
+  if (title.includes('recuper')) return 'recovery1';
+  if (title.includes('tercer') || title.includes('3')) return 'other';
   if (title.includes('segund') || title.includes('2')) return 'partial2';
   if (title.includes('primer') || title.includes('1')) return 'partial1';
 
@@ -1825,15 +1977,9 @@ function openPartialForm(id = null) {
             ${subjectOptions(partial.subjectId || '')}
           </select>
         </div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="partial-date">Fecha</label>
-            <input class="input" id="partial-date" type="date" value="${escapeHtml(partial.date || '')}">
-          </div>
-          <div class="field">
-            <label for="partial-attempt">Instancia</label>
-            <input class="input" id="partial-attempt" value="${escapeHtml(partial.attempt || '')}" placeholder="Primer parcial">
-          </div>
+        <div class="field">
+          <label for="partial-date">Fecha (opcional)</label>
+          <input class="input" id="partial-date" type="date" value="${escapeHtml(partial.date || '')}">
         </div>
         <div class="form-grid">
           <div class="field">
@@ -1879,7 +2025,7 @@ async function submitPartial() {
     title: type === 'other' ? customTitle : defaultTitle,
     subjectId: $('#partial-subject').value,
     date: $('#partial-date').value,
-    attempt: $('#partial-attempt').value.trim(),
+    attempt: defaultTitle,
     grade,
     note: $('#partial-note').value.trim()
   };
@@ -2708,6 +2854,56 @@ function renderNotes() {
       : '<div class="empty">Todavía no hay apuntes.</div>';
 }
 
+function exportMaterials() {
+  const materials = (state.notes || []).map((note) => ({
+    title: note.title || '',
+    subject: subjectName(note.subjectId),
+    type: note.type || 'text',
+    body: note.body || '',
+    fileName: note.fileName || '',
+    fileType: note.fileType || '',
+    fileSize: note.fileSize || 0,
+    fileData: note.fileData || '',
+    tags: Array.isArray(note.tags) ? note.tags : [],
+    folder: note.folder || '',
+    createdAt: note.createdAt || '',
+    updatedAt: note.updatedAt || ''
+  }));
+
+  const blob = new Blob([
+    JSON.stringify({
+      app: 'MiFacu',
+      exportedAt: new Date().toISOString(),
+      materials
+    }, null, 2)
+  ], { type: 'application/json;charset=utf-8' });
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'mifacu-materiales.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+
+  const files = (state.notes || []).filter(
+    (note) => note.type === 'file' && note.fileData
+  );
+
+  files.forEach((note, index) => {
+    window.setTimeout(() => {
+      const fileLink = document.createElement('a');
+      fileLink.href = note.fileData;
+      fileLink.download = note.fileName || `material-${index + 1}`;
+      fileLink.rel = 'noopener';
+      document.body.append(fileLink);
+      fileLink.click();
+      fileLink.remove();
+    }, (index + 1) * 250);
+  });
+}
+
 function noteContentMarkup(note) {
   if (note.type === 'file') {
     const fileName = note.fileName || 'Archivo adjunto';
@@ -2773,12 +2969,18 @@ function ensureNotesActions() {
   materialButton.dataset.action = 'new-material';
   materialButton.textContent = 'Agregar material';
 
+  const exportButton = document.createElement('button');
+  exportButton.className = 'button';
+  exportButton.type = 'button';
+  exportButton.dataset.action = 'export-materials';
+  exportButton.textContent = 'Exportar materiales';
+
   newNoteButton.classList.remove('primary');
   newNoteButton.classList.add('primary');
   newNoteButton.textContent = 'Nuevo apunte';
 
   newNoteButton.replaceWith(actions);
-  actions.append(materialButton, newNoteButton);
+  actions.append(materialButton, exportButton, newNoteButton);
 }
 
 function renderProjects() {
@@ -4700,6 +4902,10 @@ document.addEventListener(
         await copyShareLink();
       }
 
+      if (action === 'save-shared') {
+        await saveSharedToAccount();
+      }
+
       if (action === 'new-subject') {
         openSubjectForm();
       }
@@ -4756,6 +4962,10 @@ document.addEventListener(
 
       if (action === 'download-note') {
         downloadNoteFile(button.dataset.id);
+      }
+
+      if (action === 'export-materials') {
+        exportMaterials();
       }
 
       if (action === 'new-project') {
@@ -5156,6 +5366,7 @@ async function boot() {
       }
     );
     renderAll();
+    await consumePendingSharedPayload();
     checkNotifications();
 
     clearInterval(notificationTimer);
