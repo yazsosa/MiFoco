@@ -1165,6 +1165,51 @@ const server = http.createServer(
       }
 
       if (
+        url.pathname.startsWith('/api/material/') &&
+        req.method === 'DELETE'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const materialId = decodeURIComponent(
+          url.pathname.slice('/api/material/'.length)
+        );
+        const current = stateFor(user.id);
+        const materialExists = (current.notes || []).some(
+          (note) => note?.id === materialId
+        );
+
+        if (!materialExists) {
+          return sendJson(res, 404, {
+            error: 'No se encontró el material.'
+          });
+        }
+
+        userStates[user.id] = normalizeState({
+          ...current,
+          notes: (current.notes || []).filter(
+            (note) => note?.id !== materialId
+          ),
+          studyPlans: (current.studyPlans || []).map((study) => ({
+            ...study,
+            notes: (study.notes || []).filter(
+              (note) => note?.id !== materialId
+            )
+          })),
+          updatedAt: new Date().toISOString()
+        });
+
+        await saveStates();
+
+        return sendJson(
+          res,
+          200,
+          clone(userStates[user.id])
+        );
+      }
+
+      if (
         url.pathname === '/api/material/docx/read' &&
         req.method === 'POST'
       ) {

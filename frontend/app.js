@@ -2972,19 +2972,14 @@ async function deleteNote(id) {
     return;
   }
 
-  const previousNotes = state.notes;
-  state.notes = state.notes.filter((item) => item.id !== id);
+  // El borrado se hace en un endpoint específico para que también se
+  // elimine de la carrera activa y quede persistido en la base de datos.
+  state = await api(
+    `/api/material/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
 
-  try {
-    await save();
-    renderAll();
-  } catch (error) {
-    if (state) {
-      state.notes = previousNotes;
-      renderAll();
-    }
-    throw error;
-  }
+  renderAll();
 }
 
 function ensureNotesActions() {
