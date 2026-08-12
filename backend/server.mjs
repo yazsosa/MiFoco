@@ -47,6 +47,8 @@ const SESSION_SECRET = String(
   SUPABASE_SERVICE_ROLE_KEY ||
   'mifacu-local-session-secret'
 );
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const SESSION_COOKIE_SECURE = process.env.NODE_ENV === 'production';
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
@@ -116,6 +118,7 @@ let users = [];
 let userStates = {};
 
 const sessions = new Map();
+const revokedSessions = new Set();
 
 async function supabaseRequest(pathname, options = {}) {
   if (!SUPABASE_CONFIGURED) {
@@ -573,35 +576,62 @@ function cookieValue(req, name) {
     ?.slice(name.length + 1);
 }
 
-function sessionToken(userId) {
-  const payload = Buffer.from(String(userId), 'utf8').toString('base64url');
+function createSession(userId) {
+  const payload = Buffer.from(JSON.stringify({
+    userId: String(userId),
+    expiresAt: Date.now() + SESSION_TTL_MS,
+    nonce: randomBytes(16).toString('base64url')
+  }), 'utf8').toString('base64url');
   const signature = createHmac('sha256', SESSION_SECRET)
     .update(payload)
     .digest('base64url');
+  const sid = `${payload}.${signature}`;
 
-  return `${payload}.${signature}`;
+  revokedSessions.delete(sid);
+
+  sessions.set(sid, {
+    userId,
+    expiresAt: Date.now() + SESSION_TTL_MS
+  });
+
+  return sid;
 }
 
-function userIdFromSessionToken(value = '') {
+function sessionFromToken(value = '') {
+  if (revokedSessions.has(value)) return null;
+
   const [payload, signature] = String(value).split('.');
 
-  if (!payload || !signature) return '';
+  if (!payload || !signature) return null;
 
   const expected = createHmac('sha256', SESSION_SECRET)
     .update(payload)
     .digest('base64url');
 
-  if (signature.length !== expected.length) return '';
+  if (signature.length !== expected.length) return null;
 
   try {
     if (!timingSafeEqual(
       Buffer.from(signature),
       Buffer.from(expected)
-    )) return '';
+    )) return null;
 
-    return Buffer.from(payload, 'base64url').toString('utf8');
+    const parsed = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8')
+    );
+
+    if (
+      !parsed ||
+      !parsed.userId ||
+      !Number.isFinite(Number(parsed.expiresAt)) ||
+      Number(parsed.expiresAt) <= Date.now()
+    ) {
+      return null;
+    }
+
+    return parsed;
   } catch {
-    return '';
+    return null;
   }
 }
 
@@ -625,9 +655,18 @@ function bufferFromDataUrl(dataUrl = '') {
 
 function currentUser(req) {
   const cookie = cookieValue(req, 'mifacu_sid') || '';
-  const signedUserId = userIdFromSessionToken(cookie);
   const session = sessions.get(cookie);
-  const userId = signedUserId || session?.userId;
+
+  if (session && session.expiresAt <= Date.now()) {
+    sessions.delete(cookie);
+  }
+
+  const token = sessionFromToken(cookie);
+  const userId = session && session.expiresAt > Date.now()
+    ? session.userId
+    : token?.userId || '';
+
+  if (!userId) return null;
 
   return users.find(
     (user) => user.id === userId
@@ -643,7 +682,8 @@ function sessionCookie(
     'HttpOnly',
     'SameSite=Lax',
     'Path=/',
-    `Max-Age=${maxAge}`
+    `Max-Age=${maxAge}`,
+    ...(SESSION_COOKIE_SECURE ? ['Secure'] : [])
   ].join('; ');
 }
 
@@ -977,11 +1017,7 @@ const server = http.createServer(
           saveStates()
         ]);
 
-        const sid = sessionToken(user.id);
-
-        sessions.set(sid, {
-          userId: user.id
-        });
+        const sid = createSession(user.id);
 
         return sendJson(
           res,
@@ -1021,11 +1057,7 @@ const server = http.createServer(
           });
         }
 
-        const sid = sessionToken(user.id);
-
-        sessions.set(sid, {
-          userId: user.id
-        });
+        const sid = createSession(user.id);
 
         return sendJson(
           res,
@@ -1043,9 +1075,9 @@ const server = http.createServer(
         url.pathname === '/api/auth/logout' &&
         req.method === 'POST'
       ) {
-        sessions.delete(
-          cookieValue(req, 'mifacu_sid')
-        );
+        const sid = cookieValue(req, 'mifacu_sid') || '';
+        sessions.delete(sid);
+        if (sid) revokedSessions.add(sid);
 
         return sendJson(
           res,
