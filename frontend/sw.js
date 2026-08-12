@@ -1,4 +1,7 @@
-const CACHE_NAME = 'mifacu-shell-v2';
+// Cambiar el nombre de la caché obliga al navegador a instalar la versión
+// nueva después de cada publicación. Así no queda atrapado en una versión
+// anterior de la interfaz.
+const CACHE_NAME = 'mifacu-shell-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -34,13 +37,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Primero se consulta el servidor para mostrar siempre la versión
+  // publicada. La caché queda como respaldo si el dispositivo está sin
+  // conexión.
   event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-      }
-      return response;
-    }))
+    fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });
