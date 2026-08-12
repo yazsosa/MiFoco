@@ -213,11 +213,22 @@ let editingScheduleId = null;
 let editingNoteId = null;
 let notificationTimer = null;
 let sharedPayloadForImport = null;
+let pomodoroTimer = null;
+let pomodoroAudioContext = null;
+const pomodoroRuntime = {
+  phase: 'study',
+  seconds: 25 * 60,
+  cycle: 1,
+  running: false,
+  totalSeconds: null,
+  elapsedSeconds: 0
+};
 
 const PAGE_NAMES = new Set([
   'dashboard',
   'plan',
   'calendar',
+  'pomodoro',
   'partials',
   'schedule',
   'notes',
@@ -841,6 +852,14 @@ function ensureCareer() {
   state.settings = state.settings || {};
   state.settings.statusColors =
     state.settings.statusColors || {};
+  state.settings.pomodoro = {
+    studyMinutes: 25,
+    breakMinutes: 5,
+    totalMinutes: 0,
+    studyColor: '#222222',
+    breakColor: '#777777',
+    ...(state.settings.pomodoro || {})
+  };
 
   const legacySubjects = Array.isArray(state.subjects)
     ? state.subjects
@@ -1667,6 +1686,7 @@ async function submitAuth() {
   state = await api('/api/state');
 
   ensureCareer();
+  resetPomodoroRuntime();
   const academicSetupRequired =
     needsAcademicSetup();
   showApp();
@@ -1761,6 +1781,7 @@ function navigate(page, { updateUrl = true } = {}) {
       dashboard: 'Inicio',
       plan: 'Plan de estudios',
       calendar: 'Calendario',
+      pomodoro: 'Pomodoro',
       partials: 'Parciales',
       schedule: 'Horario semanal',
       notes: 'Apuntes',
@@ -2325,6 +2346,7 @@ function renderAll() {
   renderDashboard();
   renderPlan();
   renderCalendar();
+  renderPomodoro();
   renderPartials();
   renderSchedule();
   renderNotes();
@@ -3375,6 +3397,168 @@ function renderSettings() {
         `
       )
       .join('');
+}
+
+function pomodoroSettings() {
+  ensureCareer();
+  return state.settings.pomodoro;
+}
+
+function pomodoroClockValue(seconds) {
+  const safeSeconds = Math.max(0, Math.round(seconds || 0));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+}
+
+function renderPomodoro() {
+  const panel = $('#pomodoro-panel');
+  if (!panel || !state) return;
+
+  const settings = pomodoroSettings();
+
+  if (!pomodoroRuntime.running) {
+    $('#pomodoro-study-minutes').value = settings.studyMinutes;
+    $('#pomodoro-break-minutes').value = settings.breakMinutes;
+    $('#pomodoro-total-minutes').value = settings.totalMinutes || '';
+    $('#pomodoro-study-color').value = settings.studyColor;
+    $('#pomodoro-break-color').value = settings.breakColor;
+  }
+
+  const color = pomodoroRuntime.phase === 'study'
+    ? settings.studyColor
+    : settings.breakColor;
+
+  panel.style.setProperty('--pomodoro-accent', color);
+  panel.dataset.phase = pomodoroRuntime.phase;
+  $('#pomodoro-phase').textContent = pomodoroRuntime.phase === 'study'
+    ? 'Tiempo de estudio'
+    : 'Tiempo de descanso';
+  $('#pomodoro-clock').textContent = pomodoroClockValue(pomodoroRuntime.seconds);
+  $('#pomodoro-cycle').textContent = `Ciclo ${pomodoroRuntime.cycle}`;
+  $('#pomodoro-toggle').textContent = pomodoroRuntime.running ? 'Pausar' : 'Iniciar';
+  $('#pomodoro-hint').textContent = settings.totalMinutes
+    ? `Objetivo total: ${settings.totalMinutes} minutos. Al terminar cada bloque sonará un aviso.`
+    : 'Al terminar cada bloque sonará un aviso.';
+}
+
+function resetPomodoroRuntime() {
+  const settings = pomodoroSettings();
+  window.clearInterval(pomodoroTimer);
+  pomodoroTimer = null;
+  pomodoroRuntime.phase = 'study';
+  pomodoroRuntime.seconds = settings.studyMinutes * 60;
+  pomodoroRuntime.cycle = 1;
+  pomodoroRuntime.running = false;
+  pomodoroRuntime.totalSeconds = settings.totalMinutes > 0
+    ? settings.totalMinutes * 60
+    : null;
+  pomodoroRuntime.elapsedSeconds = 0;
+  renderPomodoro();
+}
+
+function playPomodoroSound() {
+  try {
+    pomodoroAudioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+    const context = pomodoroAudioContext;
+    [0, 0.22, 0.44].forEach((delay) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, context.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(0.18, context.currentTime + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + delay + 0.18);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(context.currentTime + delay);
+      oscillator.stop(context.currentTime + delay + 0.2);
+    });
+  } catch {
+    // Algunos navegadores pueden bloquear el audio hasta una interacción del usuario.
+  }
+}
+
+function finishPomodoroPhase() {
+  playPomodoroSound();
+
+  if (
+    pomodoroRuntime.totalSeconds &&
+    pomodoroRuntime.elapsedSeconds >= pomodoroRuntime.totalSeconds
+  ) {
+    pomodoroRuntime.running = false;
+    window.clearInterval(pomodoroTimer);
+    pomodoroTimer = null;
+    renderPomodoro();
+    return;
+  }
+
+  if (pomodoroRuntime.phase === 'study') {
+    pomodoroRuntime.phase = 'break';
+    pomodoroRuntime.seconds = pomodoroSettings().breakMinutes * 60;
+  } else {
+    pomodoroRuntime.phase = 'study';
+    pomodoroRuntime.seconds = pomodoroSettings().studyMinutes * 60;
+    pomodoroRuntime.cycle += 1;
+  }
+
+  renderPomodoro();
+}
+
+function tickPomodoro() {
+  if (!pomodoroRuntime.running) return;
+
+  pomodoroRuntime.seconds -= 1;
+  pomodoroRuntime.elapsedSeconds += 1;
+
+  if (pomodoroRuntime.seconds <= 0) {
+    finishPomodoroPhase();
+  } else {
+    renderPomodoro();
+  }
+}
+
+function togglePomodoro() {
+  if (pomodoroRuntime.running) {
+    pomodoroRuntime.running = false;
+    window.clearInterval(pomodoroTimer);
+    pomodoroTimer = null;
+  } else {
+    pomodoroRuntime.running = true;
+    pomodoroTimer = window.setInterval(tickPomodoro, 1000);
+  }
+
+  renderPomodoro();
+}
+
+async function savePomodoroSettings() {
+  const studyMinutes = Number($('#pomodoro-study-minutes').value);
+  const breakMinutes = Number($('#pomodoro-break-minutes').value);
+  const totalMinutes = Number($('#pomodoro-total-minutes').value || 0);
+
+  if (!Number.isInteger(studyMinutes) || studyMinutes < 1 || studyMinutes > 240) {
+    throw new Error('Los minutos de estudio deben estar entre 1 y 240.');
+  }
+
+  if (!Number.isInteger(breakMinutes) || breakMinutes < 1 || breakMinutes > 120) {
+    throw new Error('Los minutos de descanso deben estar entre 1 y 120.');
+  }
+
+  if (!Number.isInteger(totalMinutes) || totalMinutes < 0 || totalMinutes > 1440) {
+    throw new Error('El tiempo total debe estar entre 0 y 1440 minutos.');
+  }
+
+  state.settings.pomodoro = {
+    ...pomodoroSettings(),
+    studyMinutes,
+    breakMinutes,
+    totalMinutes,
+    studyColor: $('#pomodoro-study-color').value,
+    breakColor: $('#pomodoro-break-color').value
+  };
+
+  await save();
+  resetPomodoroRuntime();
 }
 
 function renderProfile() {
@@ -5136,6 +5320,18 @@ document.addEventListener(
         renderCalendar();
       }
 
+      if (action === 'pomodoro-toggle') {
+        togglePomodoro();
+      }
+
+      if (action === 'pomodoro-reset') {
+        resetPomodoroRuntime();
+      }
+
+      if (action === 'pomodoro-save-settings') {
+        await savePomodoroSettings();
+      }
+
       if (action === 'delete-event') {
         state.events = state.events.filter(
           (item) =>
@@ -5457,6 +5653,7 @@ async function boot() {
     state = await api('/api/state');
 
     ensureCareer();
+    resetPomodoroRuntime();
     const academicSetupRequired =
       needsAcademicSetup();
     showApp();
