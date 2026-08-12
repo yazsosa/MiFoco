@@ -6,7 +6,8 @@ import {
   randomUUID,
   scryptSync,
   timingSafeEqual,
-  createHmac
+  createHmac,
+  createHash
 } from 'node:crypto';
 import {
   mkdir,
@@ -31,6 +32,7 @@ const DATA_DIR = path.join(SERVER_DIR, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STATES_FILE = path.join(DATA_DIR, 'states.json');
 const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
+const PASSWORD_RESETS_FILE = path.join(DATA_DIR, 'password-resets.json');
 
 const PORT = Number(process.env.PORT || 3030);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -48,7 +50,11 @@ const SESSION_SECRET = String(
   'mifacu-local-session-secret'
 );
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
-const SESSION_COOKIE_SECURE = process.env.NODE_ENV === 'production';
+const APP_URL = String(process.env.APP_URL || '').replace(/\/$/, '');
+const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '');
+const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '');
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
+const SESSION_COOKIE_SECURE = IS_PRODUCTION;
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
@@ -116,6 +122,7 @@ const initialState = {
 
 let users = [];
 let userStates = {};
+let passwordResets = [];
 
 const sessions = new Map();
 const revokedSessions = new Set();
@@ -238,6 +245,27 @@ async function loadSupabaseStores() {
       });
     }
   }
+
+  try {
+    const remoteResets = await supabaseRequest(
+      'mifacu_password_resets?select=token_hash,user_id,expires_at,used_at'
+    );
+
+    passwordResets = Array.isArray(remoteResets)
+      ? remoteResets.map((item) => ({
+          tokenHash: item.token_hash,
+          userId: item.user_id,
+          expiresAt: new Date(item.expires_at).getTime(),
+          usedAt: item.used_at || ''
+        }))
+      : [];
+  } catch (error) {
+    passwordResets = [];
+    console.warn(
+      'No se pudo cargar la tabla de recuperación de contraseña. Ejecutá el SQL de migración.',
+      error.message
+    );
+  }
 }
 
 function clone(value) {
@@ -278,6 +306,11 @@ async function loadStores() {
     : [];
 
   const savedStates = await readJson(STATES_FILE, {});
+  const savedResets = await readJson(PASSWORD_RESETS_FILE, []);
+
+  passwordResets = Array.isArray(savedResets)
+    ? savedResets
+    : [];
 
   userStates =
     savedStates &&
@@ -342,6 +375,74 @@ function saveStates() {
   }
 
   return writeJson(STATES_FILE, userStates);
+}
+
+function savePasswordResets() {
+  if (SUPABASE_CONFIGURED) {
+    const rows = passwordResets.map((item) => ({
+      token_hash: item.tokenHash,
+      user_id: item.userId,
+      expires_at: new Date(item.expiresAt).toISOString(),
+      used_at: item.usedAt || null
+    }));
+
+    if (!rows.length) return Promise.resolve();
+
+    return supabaseRequest(
+      'mifacu_password_resets?on_conflict=token_hash',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify(rows)
+      }
+    ).then(() => undefined);
+  }
+
+  return writeJson(PASSWORD_RESETS_FILE, passwordResets);
+}
+
+function resetTokenHash(token) {
+  return createHash('sha256')
+    .update(String(token))
+    .digest('hex');
+}
+
+function cleanPasswordResets() {
+  const now = Date.now();
+  passwordResets = passwordResets.filter(
+    (item) => item.expiresAt > now && !item.usedAt
+  );
+}
+
+async function sendPasswordResetEmail({ email, token, baseUrl }) {
+  const resetUrl = `${baseUrl || APP_URL || 'http://localhost:3030'}/#reset-password=${encodeURIComponent(token)}`;
+
+  if (!RESEND_API_KEY || !RESEND_FROM_EMAIL) {
+    console.log(`Recuperación local para ${email}: ${resetUrl}`);
+    return { delivered: false, resetUrl };
+  }
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${RESEND_API_KEY}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: RESEND_FROM_EMAIL,
+      to: [email],
+      subject: 'Recuperá tu contraseña de MiFacu',
+      text: `Usá este enlace para crear una contraseña nueva. Vence en 30 minutos:\n\n${resetUrl}`
+    })
+  });
+
+  if (!response.ok) {
+    throw new Error('No se pudo enviar el correo de recuperación.');
+  }
+
+  return { delivered: true };
 }
 
 function normalizeState(value) {
@@ -601,7 +702,6 @@ function sessionFromToken(value = '') {
   if (revokedSessions.has(value)) return null;
 
   const [payload, signature] = String(value).split('.');
-
   if (!payload || !signature) return null;
 
   const expected = createHmac('sha256', SESSION_SECRET)
@@ -611,25 +711,17 @@ function sessionFromToken(value = '') {
   if (signature.length !== expected.length) return null;
 
   try {
-    if (!timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(expected)
-    )) return null;
+    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+      return null;
+    }
 
     const parsed = JSON.parse(
       Buffer.from(payload, 'base64url').toString('utf8')
     );
 
-    if (
-      !parsed ||
-      !parsed.userId ||
-      !Number.isFinite(Number(parsed.expiresAt)) ||
-      Number(parsed.expiresAt) <= Date.now()
-    ) {
-      return null;
-    }
-
-    return parsed;
+    return parsed?.userId && Number(parsed.expiresAt) > Date.now()
+      ? parsed
+      : null;
   } catch {
     return null;
   }
@@ -662,7 +754,7 @@ function currentUser(req) {
   }
 
   const token = sessionFromToken(cookie);
-  const userId = session && session.expiresAt > Date.now()
+  const userId = session?.expiresAt > Date.now()
     ? session.userId
     : token?.userId || '';
 
@@ -1069,6 +1161,89 @@ const server = http.createServer(
             'set-cookie': sessionCookie(sid)
           }
         );
+      }
+
+      if (
+        url.pathname === '/api/auth/forgot-password' &&
+        req.method === 'POST'
+      ) {
+        const body = await readBody(req);
+        const email = String(body.email || '').trim().toLowerCase();
+        const user = users.find((candidate) => candidate.email === email);
+
+        cleanPasswordResets();
+
+        // La respuesta es igual exista o no la cuenta para no revelar emails.
+        if (user) {
+          const token = randomBytes(32).toString('base64url');
+          passwordResets.push({
+            tokenHash: resetTokenHash(token),
+            userId: user.id,
+            expiresAt: Date.now() + 30 * 60 * 1000
+          });
+          await savePasswordResets();
+          const requestBaseUrl = APP_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host || 'localhost:3030'}`;
+          const delivery = await sendPasswordResetEmail({
+            email,
+            token,
+            baseUrl: requestBaseUrl
+          });
+
+          return sendJson(res, 200, {
+            ok: true,
+            delivered: delivery.delivered,
+            ...(!delivery.delivered && !IS_PRODUCTION
+              ? { developmentResetUrl: delivery.resetUrl }
+              : {})
+          });
+        }
+
+        return sendJson(res, 200, { ok: true, delivered: false });
+      }
+
+      if (
+        url.pathname === '/api/auth/reset-password' &&
+        req.method === 'POST'
+      ) {
+        const body = await readBody(req);
+        const token = String(body.token || '');
+        const password = String(body.password || '');
+
+        if (password.length < 8) {
+          return sendJson(res, 400, {
+            error: 'La contraseña debe tener al menos 8 caracteres.'
+          });
+        }
+
+        cleanPasswordResets();
+        const reset = passwordResets.find(
+          (item) => item.tokenHash === resetTokenHash(token)
+        );
+
+        if (!reset || reset.expiresAt <= Date.now()) {
+          return sendJson(res, 400, {
+            error: 'El enlace de recuperación venció o ya fue utilizado.'
+          });
+        }
+
+        const user = users.find((candidate) => candidate.id === reset.userId);
+
+        if (!user) {
+          return sendJson(res, 400, {
+            error: 'No se encontró la cuenta.'
+          });
+        }
+
+        user.passwordHash = hashPassword(password);
+        reset.usedAt = new Date().toISOString();
+        await Promise.all([saveUsers(), savePasswordResets()]);
+        passwordResets = passwordResets.filter((item) => item !== reset);
+
+        for (const [sid, session] of sessions.entries()) {
+          if (session.userId === user.id) sessions.delete(sid);
+        }
+
+        return sendJson(res, 200, { ok: true });
       }
 
       if (

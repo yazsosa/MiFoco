@@ -213,6 +213,7 @@ let editingScheduleId = null;
 let editingNoteId = null;
 let notificationTimer = null;
 let sharedPayloadForImport = null;
+let passwordResetToken = '';
 let pomodoroTimer = null;
 let pomodoroAudioContext = null;
 const pomodoroRuntime = {
@@ -1629,6 +1630,7 @@ function paintIdentity() {
 
 function showAuth(mode = 'login') {
   authMode = mode;
+  $('#auth-form').dataset.authMode = mode;
 
   $('#auth-view').classList.remove('hidden');
   $('#app-view').classList.add('hidden');
@@ -1638,6 +1640,9 @@ function showAuth(mode = 'login') {
     mode === 'login'
   );
 
+  $('#auth-password').closest('.field').classList.remove('hidden');
+  $('#auth-password').required = true;
+
   $('#auth-name').required =
     mode === 'register';
 
@@ -1645,6 +1650,11 @@ function showAuth(mode = 'login') {
     mode === 'register'
       ? 'new-password'
       : 'current-password';
+
+  document.querySelector('.auth-forgot')?.classList.toggle(
+    'hidden',
+    mode !== 'login'
+  );
 
   $('#auth-title').textContent =
     mode === 'register'
@@ -1676,6 +1686,73 @@ function showAuth(mode = 'login') {
   });
 }
 
+function showForgotPassword() {
+  document.querySelector('.auth-forgot')?.classList.add('hidden');
+  $('#auth-name-field').classList.add('hidden');
+  $('#auth-name').required = false;
+  $('#auth-password').closest('.field').classList.add('hidden');
+  $('#auth-password').required = false;
+  $('#auth-title').textContent = 'Recuperar contraseña';
+  $('#auth-description').textContent = 'Te enviaremos un enlace para crear una contraseña nueva.';
+  $('#auth-submit').textContent = 'Enviar enlace';
+  $('#auth-error').textContent = '';
+  $$('.auth-tab').forEach((tab) => tab.classList.remove('active'));
+  $('#auth-form').dataset.authMode = 'forgot';
+}
+
+function showResetPassword(token) {
+  passwordResetToken = token;
+  document.querySelector('.auth-forgot')?.classList.add('hidden');
+  $('#auth-name-field').classList.add('hidden');
+  $('#auth-name').required = false;
+  $('#auth-password').closest('.field').classList.remove('hidden');
+  $('#auth-password').required = true;
+  $('#auth-password').value = '';
+  $('#auth-password').autocomplete = 'new-password';
+  $('#auth-title').textContent = 'Crear contraseña nueva';
+  $('#auth-description').textContent = 'Elegí una contraseña de al menos 8 caracteres.';
+  $('#auth-submit').textContent = 'Guardar contraseña';
+  $('#password-help').textContent = 'Mínimo 8 caracteres.';
+  $('#auth-error').textContent = '';
+  $$('.auth-tab').forEach((tab) => tab.classList.remove('active'));
+  $('#auth-form').dataset.authMode = 'reset';
+  $('#auth-view').classList.remove('hidden');
+  $('#app-view').classList.add('hidden');
+}
+
+async function submitForgotPassword() {
+  const email = $('#auth-email').value.trim();
+
+  if (!email) {
+    throw new Error('Ingresá tu email.');
+  }
+
+  const result = await api('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email })
+  });
+
+  $('#auth-error').textContent = result.developmentResetUrl
+    ? `En desarrollo, abrí este enlace: ${result.developmentResetUrl}`
+    : 'Si el email está registrado, recibirás un enlace de recuperación.';
+}
+
+async function submitResetPassword() {
+  const password = $('#auth-password').value;
+
+  const result = await api('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token: passwordResetToken, password })
+  });
+
+  passwordResetToken = '';
+  history.replaceState(null, '', '#dashboard');
+  showAuth('login');
+  $('#auth-error').textContent = result.ok
+    ? 'Contraseña actualizada. Ya podés iniciar sesión.'
+    : '';
+}
+
 function showApp() {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
@@ -1683,6 +1760,18 @@ function showApp() {
 }
 
 async function submitAuth() {
+  const formMode = $('#auth-form').dataset.authMode;
+
+  if (formMode === 'forgot') {
+    await submitForgotPassword();
+    return;
+  }
+
+  if (formMode === 'reset') {
+    await submitResetPassword();
+    return;
+  }
+
   const email =
     $('#auth-email').value.trim();
 
@@ -5243,6 +5332,11 @@ document.addEventListener(
       return;
     }
 
+    if (event.target.closest('[data-action="forgot-password"]')) {
+      showForgotPassword();
+      return;
+    }
+
     const editorTool = event.target.closest('[data-editor-command]');
 
     if (editorTool) {
@@ -5857,8 +5951,11 @@ async function boot() {
 }
 
 const sharedToken = sharedTokenFromLocation();
+const resetMatch = window.location.hash.match(/^#reset-password=(.+)$/);
 
-if (sharedToken) {
+if (resetMatch) {
+  showResetPassword(decodeURIComponent(resetMatch[1]));
+} else if (sharedToken) {
   bootShared(sharedToken);
 } else {
   boot();

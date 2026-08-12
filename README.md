@@ -33,6 +33,8 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `POST /api/auth/register`
 - `POST /api/auth/login`
 - `POST /api/auth/logout`
+- `POST /api/auth/forgot-password`
+- `POST /api/auth/reset-password`
 - `GET /api/me`
 - `PUT /api/profile`
 - `GET /api/state`
@@ -40,3 +42,7 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `POST /api/reset`
 
 La API ya protege el estado y el perfil con sesión. La interfaz usa una estética blanco/gris, menú superior con submenús, perfil con foto, calendario mensual con navegación entre meses y avisos desde 14 días antes hasta el día del evento. Los avisos del navegador se revisan al abrir MiFacu y cada minuto mientras la aplicación está abierta; las notificaciones con la aplicación cerrada requieren integrar Web Push y un servicio de entrega en la siguiente etapa.
+
+### Recuperación de contraseña
+
+Ejecutá `backend/supabase-password-resets.sql` en el SQL Editor de Supabase. En Render configurá `APP_URL`, `RESEND_API_KEY` y `RESEND_FROM_EMAIL` como variables privadas. Sin Resend, el entorno local muestra el enlace de recuperación para probarlo; en producción nunca se muestra ese enlace.
