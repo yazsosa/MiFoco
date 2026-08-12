@@ -4604,13 +4604,12 @@ function openMaterialForm(noteId = null) {
     : null;
 
   const isFile = existing?.type !== 'link';
-  const editableText = isEditableTextMaterial(existing);
-  const editableTextContent = existing?.body || (
-    editableText
-      ? decodeTextDataUrl(existing.fileData)
-      : ''
-  );
-  const wordMaterial = isEditableWordMaterial(existing);
+  // El contenido se edita únicamente desde la ventana "Editar contenido".
+  // Estas variables mantienen compatible la plantilla mientras se elimina
+  // ese bloque del formulario de alta.
+  const editableText = false;
+  const editableTextContent = '';
+  const wordMaterial = false;
 
   openDialog(
     existing ? 'Editar material' : 'Agregar material',
@@ -4674,6 +4673,9 @@ function openMaterialForm(noteId = null) {
       </form>
     `
   );
+
+  // El contenido se edita únicamente desde "Editar contenido".
+  $('#material-content-field')?.remove();
 
   if (existing) {
     $('#material-tags').value =
@@ -4909,12 +4911,8 @@ async function submitMaterial() {
   const existing = editingNoteId
     ? state.notes.find((note) => note.id === editingNoteId)
     : null;
-  const materialContent = $('#material-content')?.value;
-  const editingTextContent =
-    !existing &&
-    kind === 'file' &&
-    $('#material-content-field')?.dataset.editableText === 'true' &&
-    materialContent !== undefined;
+  const materialContent = '';
+  const editingTextContent = false;
 
   if (kind === 'file' && !file && !existing?.fileData) {
     throw new Error('Elegí un archivo para subir.');
