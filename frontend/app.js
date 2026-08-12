@@ -2979,8 +2979,10 @@ async function deleteNote(id) {
     await save();
     renderAll();
   } catch (error) {
-    state.notes = previousNotes;
-    renderAll();
+    if (state) {
+      state.notes = previousNotes;
+      renderAll();
+    }
     throw error;
   }
 }
@@ -4923,9 +4925,9 @@ async function submitMaterial() {
       type: kind,
       body: kind === 'link'
         ? link
-        : materialContent !== undefined
-          ? String(materialContent || '').trim()
-          : String(existing?.body || '').trim(),
+        : existing
+          ? String(existing.body || '').trim()
+          : String(materialContent || '').trim(),
       fileName: kind === 'file'
         ? file?.name || existing?.fileName || ''
         : '',
