@@ -2447,6 +2447,16 @@ function renderNotes() {
                       </button>
                     ` : ''}
 
+                    ${note.type === 'file' && note.fileData ? `
+                      <button
+                        class="text-button"
+                        data-action="download-note"
+                        data-id="${note.id}"
+                      >
+                        Exportar archivo
+                      </button>
+                    ` : ''}
+
                     <button
                       class="text-button"
                       data-action="delete-note"
@@ -2481,6 +2491,22 @@ function noteContentMarkup(note) {
   }
 
   return sanitizeRichText(note.body || '');
+}
+
+function downloadNoteFile(id) {
+  const note = state.notes.find((item) => item.id === id);
+
+  if (!note?.fileData) {
+    throw new Error('No se encontró el archivo para exportar.');
+  }
+
+  const link = document.createElement('a');
+  link.href = note.fileData;
+  link.download = note.fileName || 'archivo-mifacu';
+  link.rel = 'noopener';
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
 function ensureNotesActions() {
@@ -4475,6 +4501,10 @@ document.addEventListener(
         if (note?.type === 'link' || note?.type === 'file') {
           openMaterialForm(note.id);
         }
+      }
+
+      if (action === 'download-note') {
+        downloadNoteFile(button.dataset.id);
       }
 
       if (action === 'new-project') {
