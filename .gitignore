@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Datos privados generados por el backend
+backend/data/*.json
+backend/data/*.tmp
+backend/data/backups/
+backend/data-backup/
+backend/data-copia-*/
+!backend/data/.gitkeep
+
+# Archivos del sistema y logs
+.DS_Store
+Thumbs.db
+*.log

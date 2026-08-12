@@ -1,0 +1,4521 @@
+const STATUS = {
+  pending: { label: 'Pendiente', color: '#d9d9d9' },
+  current: { label: 'Cursando', color: '#b8b8b8' },
+  pendingFinal: { label: 'Pendiente de final', color: '#929292' },
+  promoted: { label: 'Promocionada', color: '#6f6f6f' },
+  approvedFinal: { label: 'Aprobada por final', color: '#4a4a4a' },
+  retake: { label: 'Recursar', color: '#242424' }
+};
+
+const PERIOD_TYPES = [
+  ['cuatrimestre', 'Cuatrimestre'],
+  ['semestre', 'Semestre'],
+  ['año', 'Año'],
+  ['ciclo', 'Ciclo'],
+  ['rotación', 'Rotación'],
+  ['curso', 'Curso'],
+  ['personalizado', 'Personalizado']
+];
+
+function defaultStatusDefinitions() {
+  return Object.entries(STATUS).map(
+    ([id, status]) => ({
+      id,
+      label: status.label,
+      color: status.color,
+      system: true
+    })
+  );
+}
+
+const GRAYS = [
+  '#f0f0f0',
+  '#d9d9d9',
+  '#b8b8b8',
+  '#929292',
+  '#6f6f6f',
+  '#4a4a4a',
+  '#242424'
+];
+
+const OTHER = '__other__';
+
+const ACADEMIC_CATALOG = [
+  {
+    id: 'uba',
+    name: 'Universidad de Buenos Aires',
+    faculties: [
+      {
+        id: 'uba-medicina',
+        name: 'Facultad de Medicina',
+        careers: [
+          'Medicina',
+          'Licenciatura en Enfermería',
+          'Licenciatura en Nutrición',
+          'Kinesiología y Fisiatría'
+        ]
+      },
+      {
+        id: 'uba-derecho',
+        name: 'Facultad de Derecho',
+        careers: ['Abogacía', 'Traductorado Público']
+      },
+      {
+        id: 'uba-exactas',
+        name: 'Facultad de Ciencias Exactas y Naturales',
+        careers: [
+          'Licenciatura en Ciencias de la Computación',
+          'Licenciatura en Matemática',
+          'Licenciatura en Física',
+          'Licenciatura en Química',
+          'Licenciatura en Biología'
+        ]
+      },
+      {
+        id: 'uba-ingenieria',
+        name: 'Facultad de Ingeniería',
+        careers: [
+          'Ingeniería Civil',
+          'Ingeniería Industrial',
+          'Ingeniería Informática',
+          'Ingeniería Electrónica'
+        ]
+      },
+      {
+        id: 'uba-economicas',
+        name: 'Facultad de Ciencias Económicas',
+        careers: [
+          'Contador Público',
+          'Licenciatura en Administración',
+          'Licenciatura en Economía'
+        ]
+      }
+    ]
+  },
+  {
+    id: 'unlp',
+    name: 'Universidad Nacional de La Plata',
+    faculties: [
+      {
+        id: 'unlp-medicina',
+        name: 'Facultad de Ciencias Médicas',
+        careers: [
+          'Medicina',
+          'Licenciatura en Nutrición',
+          'Licenciatura en Obstetricia'
+        ]
+      },
+      {
+        id: 'unlp-informatica',
+        name: 'Facultad de Informática',
+        careers: [
+          'Licenciatura en Informática',
+          'Licenciatura en Sistemas',
+          'Analista Programador Universitario'
+        ]
+      },
+      {
+        id: 'unlp-ingenieria',
+        name: 'Facultad de Ingeniería',
+        careers: [
+          'Ingeniería Industrial',
+          'Ingeniería Civil',
+          'Ingeniería Electrónica'
+        ]
+      }
+    ]
+  },
+  {
+    id: 'unc',
+    name: 'Universidad Nacional de Córdoba',
+    faculties: [
+      {
+        id: 'unc-medicina',
+        name: 'Facultad de Ciencias Médicas',
+        careers: [
+          'Medicina',
+          'Licenciatura en Enfermería',
+          'Licenciatura en Nutrición'
+        ]
+      },
+      {
+        id: 'unc-derecho',
+        name: 'Facultad de Derecho',
+        careers: ['Abogacía', 'Notariado']
+      },
+      {
+        id: 'unc-exactas',
+        name: 'Facultad de Ciencias Exactas, Físicas y Naturales',
+        careers: [
+          'Ingeniería Civil',
+          'Ingeniería Electrónica',
+          'Ingeniería en Computación',
+          'Ingeniería Industrial'
+        ]
+      }
+    ]
+  },
+  {
+    id: 'unr',
+    name: 'Universidad Nacional de Rosario',
+    faculties: [
+      {
+        id: 'unr-medicas',
+        name: 'Facultad de Ciencias Médicas',
+        careers: [
+          'Medicina',
+          'Licenciatura en Enfermería',
+          'Fonoaudiología'
+        ]
+      },
+      {
+        id: 'unr-derecho',
+        name: 'Facultad de Derecho',
+        careers: ['Abogacía', 'Notariado']
+      }
+    ]
+  },
+  {
+    id: 'utn',
+    name: 'Universidad Tecnológica Nacional',
+    faculties: [
+      {
+        id: 'utn-regional',
+        name: 'Facultad Regional',
+        careers: [
+          'Ingeniería en Sistemas de Información',
+          'Ingeniería Industrial',
+          'Ingeniería Civil',
+          'Ingeniería Electrónica',
+          'Ingeniería Mecánica'
+        ]
+      }
+    ]
+  }
+];
+
+let state = null;
+let user = null;
+let authMode = 'register';
+let editingSubjectId = null;
+let editingStudyId = null;
+let editingProjectId = null;
+let editingScheduleId = null;
+let notificationTimer = null;
+
+const PAGE_NAMES = new Set([
+  'dashboard',
+  'plan',
+  'calendar',
+  'schedule',
+  'notes',
+  'projects',
+  'stats',
+  'settings',
+  'profile'
+]);
+
+const WEEK_DAYS = [
+  'Lunes',
+  'Martes',
+  'Miercoles',
+  'Jueves',
+  'Viernes',
+  'Sabado',
+  'Domingo'
+];
+
+let calendarCursor = new Date(
+  new Date().getFullYear(),
+  new Date().getMonth(),
+  1
+);
+
+let selectedCalendarDate = new Date()
+  .toISOString()
+  .slice(0, 10);
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+const escapeHtml = (value = '') =>
+  String(value).replace(/[&<>'"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
+  }[character]));
+
+const safeExternalUrl = (value = '') => {
+  const url = String(value).trim();
+  return /^https?:\/\//i.test(url) ? url : '';
+};
+
+function sanitizeRichText(value = '') {
+  const parser = new DOMParser();
+  const documentFragment = parser.parseFromString(
+    String(value),
+    'text/html'
+  );
+  const allowedTags = new Set([
+    'B', 'STRONG', 'I', 'EM', 'U', 'S', 'P',
+    'BR', 'DIV', 'UL', 'OL', 'LI', 'H2', 'H3',
+    'BLOCKQUOTE', 'A'
+  ]);
+
+  documentFragment.body.querySelectorAll('*').forEach((element) => {
+    if (!allowedTags.has(element.tagName)) {
+      element.replaceWith(
+        documentFragment.createTextNode(element.textContent || '')
+      );
+      return;
+    }
+
+    [...element.attributes].forEach((attribute) => {
+      if (element.tagName !== 'A' || attribute.name !== 'href') {
+        element.removeAttribute(attribute.name);
+      }
+    });
+
+    if (element.tagName === 'A') {
+      const href = safeExternalUrl(element.getAttribute('href'));
+
+      if (!href) {
+        element.replaceWith(
+          documentFragment.createTextNode(element.textContent || '')
+        );
+      } else {
+        element.setAttribute('href', href);
+        element.setAttribute('target', '_blank');
+        element.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+  });
+
+  return documentFragment.body.innerHTML;
+}
+
+const numberOrNull = (value) => {
+  const text = String(value ?? '').trim();
+
+  if (!text) {
+    return null;
+  }
+
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+};
+
+const subjectById = (id) =>
+  state?.subjects?.find((subject) => subject.id === id);
+
+const subjectName = (id) =>
+  subjectById(id)?.name || 'Sin materia';
+
+const displayGrade = (subject) =>
+  subject.finalGrade ?? subject.courseGrade;
+
+const approved = (subject) =>
+  ['promoted', 'approvedFinal'].includes(subject.status);
+
+const statusColor = (key) =>
+  state?.career?.statuses?.find(
+    (status) => status.id === key
+  )?.color ||
+  state?.settings?.statusColors?.[key] ||
+  STATUS[key]?.color ||
+  '#929292';
+
+function statusEntries() {
+  const custom = state?.career?.statuses;
+
+  return Array.isArray(custom) && custom.length
+    ? custom.map((status) => [status.id, status])
+    : Object.entries(STATUS);
+}
+
+function statusInfo(key) {
+  return statusEntries().find(
+    ([id]) => id === key
+  )?.[1] || STATUS[key] || {
+    label: key,
+    color: '#929292'
+  };
+}
+
+const isoDate = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const longDate = (date) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString('es-AR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  });
+
+const daysUntil = (date) => {
+  const now = new Date();
+
+  const today = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+
+  return Math.round(
+    (new Date(`${date}T00:00:00`) - today) / 86400000
+  );
+};
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    headers: {
+      'content-type': 'application/json',
+      ...(options.headers || {})
+    },
+    ...options
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || `HTTP ${response.status}`);
+  }
+
+  return response.status === 204 ? null : response.json();
+}
+
+async function save() {
+  syncActiveStudy();
+
+  state = await api('/api/state', {
+    method: 'PUT',
+    body: JSON.stringify(state)
+  });
+
+  if ($('#server-status')) {
+    $('#server-status').textContent =
+      '● guardado en el servidor';
+  }
+}
+
+function ensureCareer() {
+  if (!state) {
+    return;
+  }
+
+  const previous = state.career || {};
+
+  const normalizedCareer = {
+    universityId: previous.universityId || '',
+    universityName:
+      previous.universityName ||
+      previous.institution ||
+      '',
+    facultyId: previous.facultyId || '',
+    facultyName: previous.facultyName || '',
+    careerId: previous.careerId || '',
+    careerName:
+      previous.careerName ||
+      previous.name ||
+      '',
+    name:
+      previous.name ||
+      previous.careerName ||
+      '',
+    institution:
+      previous.institution ||
+      previous.universityName ||
+      '',
+    periodLabel: previous.periodLabel || 'Período',
+    periodType: previous.periodType || 'personalizado',
+    promotionThreshold:
+      previous.promotionThreshold ?? null,
+    passingMinimum:
+      previous.passingMinimum ?? 4,
+    finalMinimum:
+      previous.finalMinimum ?? 4,
+    statuses: Array.isArray(previous.statuses) && previous.statuses.length
+      ? previous.statuses
+      : defaultStatusDefinitions()
+  };
+
+  normalizedCareer.name =
+    normalizedCareer.careerName ||
+    normalizedCareer.name ||
+    '';
+
+  normalizedCareer.careerName =
+    normalizedCareer.name;
+
+  normalizedCareer.institution =
+    normalizedCareer.universityName ||
+    normalizedCareer.institution ||
+    '';
+
+  normalizedCareer.universityName =
+    normalizedCareer.institution;
+
+  state.settings = state.settings || {};
+  state.settings.statusColors =
+    state.settings.statusColors || {};
+
+  const legacySubjects = Array.isArray(state.subjects)
+    ? state.subjects
+    : [];
+
+  const legacyEvents = Array.isArray(state.events)
+    ? state.events
+    : [];
+
+  const legacyNotes = Array.isArray(state.notes)
+    ? state.notes
+    : [];
+
+  const legacySchedule = Array.isArray(state.schedule)
+    ? state.schedule
+    : [];
+
+  if (!Array.isArray(state.studyPlans) || !state.studyPlans.length) {
+    state.studyPlans = [
+      {
+        id: state.activeStudyId || 'study-primary',
+        type: 'career',
+        title: normalizedCareer.name,
+        career: normalizedCareer,
+        subjects: legacySubjects,
+        events: legacyEvents,
+        notes: legacyNotes,
+        folders: [],
+        projects: [],
+        schedule: legacySchedule
+      }
+    ];
+  }
+
+  const activeStudyIdHint = state.activeStudyId ||
+    state.studyPlans[0]?.id ||
+    'study-primary';
+
+  state.studyPlans = state.studyPlans.map((study, index) => ({
+    id: study?.id || `study-${index + 1}`,
+    type: study?.type || 'career',
+    title:
+      study?.title ||
+      study?.career?.name ||
+      'Sin nombre',
+    career: {
+      ...normalizedCareer,
+      ...(study?.career || {})
+    },
+    subjects: Array.isArray(study?.subjects)
+      ? study.subjects
+      : [],
+    events: Array.isArray(study?.events)
+      ? study.events
+      : [],
+    notes: Array.isArray(study?.notes)
+      ? study.notes
+      : [],
+    folders: Array.isArray(study?.folders)
+      ? study.folders
+      : [],
+    projects: Array.isArray(study?.projects)
+      ? study.projects
+      : [],
+    schedule: Array.isArray(study?.schedule)
+      ? study.schedule
+      : study?.id === activeStudyIdHint
+      ? legacySchedule
+      : []
+  }));
+
+  state.studyPlans.forEach((study) => {
+    study.career.periodType =
+      study.career.periodType || 'personalizado';
+    study.career.periodLabel =
+      study.career.periodLabel || 'Período';
+    study.career.passingMinimum =
+      study.career.passingMinimum ?? 4;
+    study.career.finalMinimum =
+      study.career.finalMinimum ?? study.career.passingMinimum;
+    study.career.statuses =
+      Array.isArray(study.career.statuses) && study.career.statuses.length
+        ? study.career.statuses
+        : defaultStatusDefinitions();
+  });
+
+  if (!state.studyPlans.some(
+    (study) => study.id === state.activeStudyId
+  )) {
+    state.activeStudyId = state.studyPlans[0].id;
+  }
+
+  const activeStudy = state.studyPlans.find(
+    (study) => study.id === state.activeStudyId
+  ) || state.studyPlans[0];
+
+  state.activeStudyId = activeStudy.id;
+  state.career = activeStudy.career;
+  state.subjects = activeStudy.subjects;
+  state.events = activeStudy.events;
+  state.notes = activeStudy.notes;
+  state.folders = activeStudy.folders;
+  state.projects = activeStudy.projects;
+  state.schedule = activeStudy.schedule;
+}
+
+function syncActiveStudy() {
+  if (!state) {
+    return;
+  }
+
+  ensureCareer();
+
+  const activeStudy = state.studyPlans.find(
+    (study) => study.id === state.activeStudyId
+  );
+
+  if (!activeStudy) {
+    return;
+  }
+
+  activeStudy.title =
+    state.career.name ||
+    state.career.careerName ||
+    activeStudy.title ||
+    'Sin nombre';
+  activeStudy.career = state.career;
+  activeStudy.subjects = state.subjects;
+  activeStudy.events = state.events;
+  activeStudy.notes = state.notes;
+  activeStudy.folders = state.folders;
+  activeStudy.projects = state.projects;
+  activeStudy.schedule = state.schedule;
+}
+
+function activeStudy() {
+  ensureCareer();
+
+  return state.studyPlans.find(
+    (study) => study.id === state.activeStudyId
+  );
+}
+
+function studyTypeLabel(type) {
+  return {
+    career: 'Carrera',
+    course: 'Curso',
+    certification: 'Certificación',
+    diploma: 'Diplomatura',
+    workshop: 'Taller',
+    postgraduate: 'Posgrado',
+    rotation: 'Rotación'
+  }[type] || 'Estudio';
+}
+
+function findUniversity(id) {
+  return ACADEMIC_CATALOG.find(
+    (university) => university.id === id
+  );
+}
+
+function universityValue() {
+  ensureCareer();
+
+  return (
+    state.career.universityId ||
+    ACADEMIC_CATALOG.find(
+      (university) =>
+        university.name.toLowerCase() ===
+        state.career.institution.toLowerCase()
+    )?.id ||
+    OTHER
+  );
+}
+
+function facultyValue(universityId) {
+  const university = findUniversity(universityId);
+
+  return (
+    university?.faculties.find(
+      (faculty) =>
+        faculty.id === state.career.facultyId
+    )?.id ||
+    university?.faculties.find(
+      (faculty) =>
+        faculty.name === state.career.facultyName
+    )?.id ||
+    OTHER
+  );
+}
+
+function careerValue(universityId, facultyId) {
+  const university = findUniversity(universityId);
+
+  const faculty = university?.faculties.find(
+    (item) => item.id === facultyId
+  );
+
+  return faculty?.careers.includes(
+    state.career.careerName
+  )
+    ? state.career.careerName
+    : OTHER;
+}
+
+function optionList(items, selected) {
+  const options = (items || [])
+    .map((item) => {
+      const value =
+        typeof item === 'string'
+          ? item
+          : item.id;
+
+      const label =
+        typeof item === 'string'
+          ? item
+          : item.name;
+
+      return `
+        <option value="${escapeHtml(value)}" ${
+          selected === value ? 'selected' : ''
+        }>
+          ${escapeHtml(label)}
+        </option>
+      `;
+    })
+    .join('');
+
+  return `${options}
+    <option value="${OTHER}" ${
+      selected === OTHER ? 'selected' : ''
+    }>
+      Otra / escribir manualmente
+    </option>`;
+}
+
+function careerFormHtml(prefix) {
+  ensureCareer();
+
+  const universityId = universityValue();
+  const facultyId = facultyValue(universityId);
+  const careerId = careerValue(
+    universityId,
+    facultyId
+  );
+
+  const university = findUniversity(universityId);
+
+  const faculty = university?.faculties.find(
+    (item) => item.id === facultyId
+  );
+
+  const hasPromotion =
+    state.career.promotionThreshold !== null &&
+    state.career.promotionThreshold !== '';
+
+  return `
+    <div class="field full">
+      <label for="${prefix}-university">
+        Universidad o institución
+      </label>
+
+      <select
+        class="select"
+        id="${prefix}-university"
+        required
+      >
+        ${optionList(
+          ACADEMIC_CATALOG,
+          universityId
+        )}
+      </select>
+    </div>
+
+    <div
+      class="field ${
+        universityId === OTHER ? '' : 'hidden'
+      }"
+      id="${prefix}-university-manual"
+    >
+      <label for="${prefix}-university-name">
+        Nombre de la universidad
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-university-name"
+        value="${escapeHtml(
+          state.career.institution
+        )}"
+        placeholder="Escribí la universidad"
+      >
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-faculty">
+        Facultad
+      </label>
+
+      <select
+        class="select"
+        id="${prefix}-faculty"
+      >
+        ${optionList(
+          university?.faculties,
+          facultyId
+        )}
+      </select>
+    </div>
+
+    <div
+      class="field ${
+        facultyId === OTHER ? '' : 'hidden'
+      }"
+      id="${prefix}-faculty-manual"
+    >
+      <label for="${prefix}-faculty-name">
+        Nombre de la facultad
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-faculty-name"
+        value="${escapeHtml(
+          state.career.facultyName
+        )}"
+        placeholder="Escribí la facultad"
+      >
+    </div>
+
+    <div class="field full">
+      <label for="${prefix}-career">
+        Carrera
+      </label>
+
+      <select
+        class="select"
+        id="${prefix}-career"
+        required
+      >
+        ${optionList(
+          faculty?.careers,
+          careerId
+        )}
+      </select>
+    </div>
+
+    <div
+      class="field ${
+        careerId === OTHER ? '' : 'hidden'
+      }"
+      id="${prefix}-career-manual"
+    >
+      <label for="${prefix}-career-name">
+        Nombre de la carrera
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-career-name"
+        value="${escapeHtml(
+          state.career.name
+        )}"
+        placeholder="Escribí la carrera"
+      >
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-period-type">
+        Tipo de período
+      </label>
+
+      <select class="select" id="${prefix}-period-type">
+        ${PERIOD_TYPES.map(([value, label]) => `
+          <option value="${escapeHtml(value)}" ${
+            state.career.periodType === value ? 'selected' : ''
+          }>
+            ${escapeHtml(label)}
+          </option>
+        `).join('')}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-period-label">
+        Nombre del período
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-period-label"
+        value="${escapeHtml(
+          state.career.periodLabel
+        )}"
+        placeholder="Cuatrimestre, semestre, año..."
+      >
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-promotion-enabled">
+        ¿Se puede promocionar?
+      </label>
+
+      <select
+        class="select"
+        id="${prefix}-promotion-enabled"
+      >
+        <option value="yes" ${
+          hasPromotion ? 'selected' : ''
+        }>
+          Sí
+        </option>
+
+        <option value="no" ${
+          !hasPromotion ? 'selected' : ''
+        }>
+          No
+        </option>
+      </select>
+    </div>
+
+    <div class="field full">
+      <label for="${prefix}-promotion-threshold">
+        Nota mínima para promocionar
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-promotion-threshold"
+        type="number"
+        min="0"
+        max="10"
+        step="0.1"
+        value="${
+          state.career.promotionThreshold ?? ''
+        }"
+        placeholder="Ej.: 6"
+        ${hasPromotion ? '' : 'disabled'}
+      >
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-passing-minimum">
+        Nota mínima para aprobar la cursada
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-passing-minimum"
+        type="number"
+        min="0"
+        max="10"
+        step="0.1"
+        value="${state.career.passingMinimum ?? 4}"
+        placeholder="Ej.: 4"
+      >
+    </div>
+
+    <div class="field">
+      <label for="${prefix}-final-minimum">
+        Nota mínima para aprobar el final
+      </label>
+
+      <input
+        class="input"
+        id="${prefix}-final-minimum"
+        type="number"
+        min="0"
+        max="10"
+        step="0.1"
+        value="${state.career.finalMinimum ?? 4}"
+        placeholder="Ej.: 4"
+      >
+    </div>
+  `;
+}
+
+function updateCatalogFields(prefix) {
+  const university = $(
+    `#${prefix}-university`
+  );
+
+  const faculty = $(`#${prefix}-faculty`);
+  const career = $(`#${prefix}-career`);
+
+  if (!university || !faculty || !career) {
+    return;
+  }
+
+  const universityId = university.value;
+  const previousFaculty = faculty.value;
+
+  const facultyList =
+    findUniversity(universityId)?.faculties || [];
+
+  faculty.innerHTML = optionList(
+    facultyList,
+    previousFaculty
+  );
+
+  if (
+    ![...faculty.options].some(
+      (option) =>
+        option.value === previousFaculty
+    )
+  ) {
+    faculty.value =
+      facultyList[0]?.id || OTHER;
+  }
+
+  const previousCareer = career.value;
+
+  const careerList =
+    findUniversity(universityId)
+      ?.faculties.find(
+        (item) => item.id === faculty.value
+      )?.careers || [];
+
+  career.innerHTML = optionList(
+    careerList,
+    previousCareer
+  );
+
+  if (
+    ![...career.options].some(
+      (option) =>
+        option.value === previousCareer
+    )
+  ) {
+    career.value = OTHER;
+  }
+
+  $(`#${prefix}-university-manual`)
+    ?.classList.toggle(
+      'hidden',
+      universityId !== OTHER
+    );
+
+  $(`#${prefix}-faculty-manual`)
+    ?.classList.toggle(
+      'hidden',
+      faculty.value !== OTHER
+    );
+
+  $(`#${prefix}-career-manual`)
+    ?.classList.toggle(
+      'hidden',
+      career.value !== OTHER
+    );
+}
+
+function getCareerFormValues(prefix) {
+  const universityId =
+    $(`#${prefix}-university`).value;
+
+  const facultyId =
+    $(`#${prefix}-faculty`).value;
+
+  const careerId =
+    $(`#${prefix}-career`).value;
+
+  const university =
+    findUniversity(universityId);
+
+  const faculty =
+    university?.faculties.find(
+      (item) => item.id === facultyId
+    );
+
+  const universityName =
+    universityId === OTHER
+      ? $(`#${prefix}-university-name`)
+          .value
+          .trim()
+      : university?.name || '';
+
+  const facultyName =
+    facultyId === OTHER
+      ? $(`#${prefix}-faculty-name`)
+          .value
+          .trim()
+      : faculty?.name || '';
+
+  const careerName =
+    careerId === OTHER
+      ? $(`#${prefix}-career-name`)
+          .value
+          .trim()
+      : careerId;
+
+  return {
+    universityId:
+      universityId === OTHER
+        ? ''
+        : universityId,
+
+    universityName,
+    institution: universityName,
+
+    facultyId:
+      facultyId === OTHER
+        ? ''
+        : facultyId,
+
+    facultyName,
+
+    careerId:
+      careerId === OTHER
+        ? ''
+        : careerId,
+
+    careerName,
+    name: careerName,
+
+    periodType:
+      $(`#${prefix}-period-type`).value,
+
+    passingMinimum:
+      numberOrNull(
+        $(`#${prefix}-passing-minimum`).value
+      ) ?? 4,
+
+    finalMinimum:
+      numberOrNull(
+        $(`#${prefix}-final-minimum`).value
+      ) ?? 4,
+
+    periodLabel:
+      $(`#${prefix}-period-label`)
+        .value
+        .trim() || 'Período',
+
+    promotionThreshold:
+      $(`#${prefix}-promotion-enabled`)
+        .value === 'yes'
+        ? numberOrNull(
+            $(`#${prefix}-promotion-threshold`)
+              .value
+          )
+        : null
+  };
+}
+
+function avatarMarkup(person) {
+  const initials = (
+    person?.name || 'Mi perfil'
+  )
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  return person?.avatarData
+    ? `<img src="${escapeHtml(
+        person.avatarData
+      )}" alt="Foto de perfil">`
+    : initials;
+}
+
+function setProfileAvatar(person) {
+  const avatar = $('#profile-avatar');
+
+  if (!avatar) {
+    return;
+  }
+
+  avatar.className =
+    'avatar large profile-avatar-edit';
+
+  avatar.type = 'button';
+  avatar.dataset.action = 'change-photo';
+  avatar.setAttribute(
+    'aria-label',
+    'Cambiar foto'
+  );
+
+  avatar.innerHTML = `
+    ${avatarMarkup(person)}
+    <span class="avatar-hover-label">
+      Cambiar foto
+    </span>
+  `;
+}
+
+function paintIdentity() {
+  if (!user) {
+    return;
+  }
+
+  if ($('#welcome-name')) {
+    $('#welcome-name').textContent =
+      user.name || 'estudiante';
+  }
+
+  if ($('#top-profile-name')) {
+    $('#top-profile-name').textContent =
+      user.name || 'Mi perfil';
+  }
+
+  if ($('#top-avatar')) {
+    $('#top-avatar').innerHTML =
+      avatarMarkup(user);
+  }
+
+  setProfileAvatar(user);
+}
+
+function showAuth(mode = 'login') {
+  authMode = mode;
+
+  $('#auth-view').classList.remove('hidden');
+  $('#app-view').classList.add('hidden');
+
+  $('#auth-name-field').classList.toggle(
+    'hidden',
+    mode === 'login'
+  );
+
+  $('#auth-name').required =
+    mode === 'register';
+
+  $('#auth-password').autocomplete =
+    mode === 'register'
+      ? 'new-password'
+      : 'current-password';
+
+  $('#auth-title').textContent =
+    mode === 'register'
+      ? 'Crear tu cuenta'
+      : 'Iniciar sesión';
+
+  $('#auth-description').textContent =
+    mode === 'register'
+      ? 'Guardá tu plan de estudios y accedé desde cualquiera de tus dispositivos.'
+      : 'Entrá a tu espacio académico desde cualquier dispositivo.';
+
+  $('#auth-submit').textContent =
+    mode === 'register'
+      ? 'Crear cuenta'
+      : 'Iniciar sesión';
+
+  $('#password-help').textContent =
+    mode === 'register'
+      ? 'Mínimo 8 caracteres.'
+      : '';
+
+  $('#auth-error').textContent = '';
+
+  $$('.auth-tab').forEach((tab) => {
+    tab.classList.toggle(
+      'active',
+      tab.dataset.authMode === mode
+    );
+  });
+}
+
+function showApp() {
+  $('#auth-view').classList.add('hidden');
+  $('#app-view').classList.remove('hidden');
+  paintIdentity();
+}
+
+async function submitAuth() {
+  const email =
+    $('#auth-email').value.trim();
+
+  const password =
+    $('#auth-password').value;
+
+  const payload =
+    authMode === 'register'
+      ? {
+          name: $('#auth-name').value.trim(),
+          email,
+          password
+        }
+      : {
+          email,
+          password
+        };
+
+  const result = await api(
+    `/api/auth/${authMode}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+
+  user = result.user;
+  state = await api('/api/state');
+
+  ensureCareer();
+  showApp();
+  removeSharedSection();
+  ensureSchedulePage();
+  navigate(pageFromLocation(), {
+    updateUrl: false
+  });
+  renderAll();
+  checkNotifications();
+
+  clearInterval(notificationTimer);
+  notificationTimer =
+    setInterval(checkNotifications, 60000);
+}
+
+async function logout() {
+  clearInterval(notificationTimer);
+
+  await api('/api/auth/logout', {
+    method: 'POST'
+  });
+
+  user = null;
+  state = null;
+  localStorage.removeItem('mifacu-page');
+  history.replaceState(null, '', '#dashboard');
+  showAuth('login');
+}
+
+function pageFromLocation() {
+  const hashPage = window.location.hash
+    .replace(/^#/, '')
+    .trim();
+
+  if (PAGE_NAMES.has(hashPage)) {
+    return hashPage;
+  }
+
+  const savedPage = localStorage.getItem(
+    'mifacu-page'
+  );
+
+  return PAGE_NAMES.has(savedPage)
+    ? savedPage
+    : 'dashboard';
+}
+
+function navigate(page, { updateUrl = true } = {}) {
+  if (!user) {
+    return;
+  }
+
+  if (!PAGE_NAMES.has(page)) {
+    page = 'dashboard';
+  }
+
+  if (updateUrl) {
+    localStorage.setItem('mifacu-page', page);
+
+    if (window.location.hash !== `#${page}`) {
+      window.history.pushState(
+        { page },
+        '',
+        `#${page}`
+      );
+    }
+  }
+
+  $$('.page').forEach((section) => {
+    section.classList.toggle(
+      'active',
+      section.id === `page-${page}`
+    );
+  });
+
+  $$('[data-page]').forEach((button) => {
+    button.classList.toggle(
+      'active',
+      button.dataset.page === page
+    );
+  });
+
+  $('#page-title').textContent =
+    {
+      dashboard: 'Inicio',
+      plan: 'Plan de estudios',
+      calendar: 'Calendario',
+      schedule: 'Horario semanal',
+      notes: 'Apuntes',
+      projects: 'Proyectos',
+      stats: 'Estadísticas',
+      settings: 'Configuración',
+      profile: 'Mi perfil'
+    }[page] || 'MiFacu';
+
+  renderAll();
+}
+
+window.addEventListener('popstate', () => {
+  if (user) {
+    navigate(pageFromLocation(), {
+      updateUrl: false
+    });
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  if (user) {
+    navigate(pageFromLocation(), {
+      updateUrl: false
+    });
+  }
+});
+
+function ensureSchedulePage() {
+  const content = $('.content');
+
+  if (!content) {
+    return;
+  }
+
+  if (!$('#page-schedule')) {
+    content.insertAdjacentHTML(
+      'beforeend',
+      `
+        <section class="page" id="page-schedule">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">Organizacion</p>
+              <h2>Horario semanal</h2>
+              <p class="lead">Organiza tus clases por dia y horario.</p>
+            </div>
+            <button class="button primary" data-action="new-schedule-item">
+              + Agregar clase
+            </button>
+          </div>
+
+          <section class="panel weekly-schedule-panel">
+            <div class="weekly-schedule-toolbar">
+              <div>
+                <h3>Esta semana</h3>
+                <small id="schedule-summary" class="muted"></small>
+              </div>
+              <span class="muted">Podes editar o quitar cada clase cuando quieras.</span>
+            </div>
+            <div id="weekly-schedule" class="weekly-schedule"></div>
+          </section>
+        </section>
+      `
+    );
+  }
+
+  const organizeGroup = $$('.top-menu .menu-group')[0];
+  const submenu = organizeGroup?.querySelector('.submenu');
+
+  if (submenu && !submenu.querySelector('[data-page="schedule"]')) {
+    submenu.insertAdjacentHTML(
+      'beforeend',
+      '<button data-page="schedule">Horario semanal</button>'
+    );
+  }
+}
+
+function removeSharedSection() {
+  document.querySelectorAll('[data-page="shared"]').forEach((element) => {
+    element.remove();
+  });
+
+  $('#page-shared')?.remove();
+}
+
+function scheduleSubjectName(item) {
+  const subject = item.subjectId
+    ? subjectById(item.subjectId)
+    : null;
+
+  return subject?.name || item.title || 'Clase sin materia';
+}
+
+function renderSchedule() {
+  const container = $('#weekly-schedule');
+
+  if (!container || !state) {
+    return;
+  }
+
+  const entries = Array.isArray(state.schedule)
+    ? state.schedule
+    : [];
+
+  const sortedEntries = [...entries].sort((a, b) => {
+    const dayDifference = Number(a.day || 0) - Number(b.day || 0);
+
+    if (dayDifference !== 0) {
+      return dayDifference;
+    }
+
+    return String(a.start || '').localeCompare(String(b.start || ''));
+  });
+
+  const summary = $('#schedule-summary');
+
+  if (summary) {
+    summary.textContent = entries.length === 1
+      ? '1 clase cargada'
+      : `${entries.length} clases cargadas`;
+  }
+
+  container.innerHTML = WEEK_DAYS.map((dayName, dayIndex) => {
+    const dayEntries = sortedEntries.filter(
+      (item) => Number(item.day) === dayIndex
+    );
+
+    return `
+      <article class="schedule-day">
+        <header class="schedule-day-head">
+          <strong>${dayName}</strong>
+          <span>${dayEntries.length}</span>
+        </header>
+        <div class="schedule-day-list">
+          ${dayEntries.length
+            ? dayEntries.map((item) => `
+              <div class="schedule-item">
+                <div class="schedule-item-time">
+                  ${escapeHtml(item.start || '--:--')} - ${escapeHtml(item.end || '--:--')}
+                </div>
+                <strong class="schedule-item-title">
+                  ${escapeHtml(scheduleSubjectName(item))}
+                </strong>
+                ${item.teacher
+                  ? `<small class="schedule-item-meta">Docente: ${escapeHtml(item.teacher)}</small>`
+                  : ''}
+                ${item.room
+                  ? `<small class="schedule-item-meta">Aula: ${escapeHtml(item.room)}</small>`
+                  : ''}
+                <div class="schedule-item-actions">
+                  <button class="link" data-action="edit-schedule-item" data-id="${escapeHtml(item.id)}">Editar</button>
+                  <button class="link danger-link" data-action="delete-schedule-item" data-id="${escapeHtml(item.id)}">Eliminar</button>
+                </div>
+              </div>
+            `).join('')
+            : '<p class="schedule-empty">Sin clases</p>'}
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+function openScheduleForm(id = null) {
+  editingScheduleId = id;
+
+  const item = id
+    ? state.schedule.find((entry) => entry.id === id)
+    : {
+        title: '',
+        subjectId: '',
+        day: 0,
+        start: '08:00',
+        end: '10:00',
+        teacher: '',
+        room: ''
+      };
+
+  if (!item) {
+    return;
+  }
+
+  openDialog(
+    id ? 'Editar clase' : 'Agregar clase',
+    `
+      <form id="schedule-form">
+        <div class="field full">
+          <label for="schedule-subject">Título de la clase</label>
+          <select class="select" id="schedule-subject" required>
+            <option value="">Elegí una materia del plan de estudios</option>
+            ${subjectOptions()}
+          </select>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="schedule-day">Día</label>
+            <select class="select" id="schedule-day">
+              ${WEEK_DAYS.map((day, index) => `
+                <option value="${index}">${day}</option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="schedule-start">Desde</label>
+            <input class="input" id="schedule-start" type="time" required value="${escapeHtml(item.start || '08:00')}">
+          </div>
+
+          <div class="field">
+            <label for="schedule-end">Hasta</label>
+            <input class="input" id="schedule-end" type="time" required value="${escapeHtml(item.end || '10:00')}">
+          </div>
+
+          <div class="field">
+            <label for="schedule-teacher">Docente (opcional)</label>
+            <input class="input" id="schedule-teacher" value="${escapeHtml(item.teacher || '')}">
+          </div>
+
+          <div class="field">
+            <label for="schedule-room">Aula o enlace (opcional)</label>
+            <input class="input" id="schedule-room" value="${escapeHtml(item.room || '')}">
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">Cancelar</button>
+          <button class="button primary">Guardar clase</button>
+        </div>
+      </form>
+    `
+  );
+
+  const subjectId = item.subjectId ||
+    state.subjects.find((subject) => subject.name === item.title)?.id ||
+    '';
+
+  $('#schedule-subject').value = subjectId;
+  $('#schedule-day').value = String(item.day ?? 0);
+}
+
+function timeToMinutes(value) {
+  const [hours, minutes] = String(value || '').split(':').map(Number);
+
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return NaN;
+  }
+
+  return hours * 60 + minutes;
+}
+
+async function submitScheduleItem() {
+  const subjectId = $('#schedule-subject').value;
+  const start = $('#schedule-start').value;
+  const end = $('#schedule-end').value;
+  const subject = subjectById(subjectId);
+
+  if (!subject) {
+    throw new Error('Elegí una materia del plan de estudios.');
+  }
+
+  if (timeToMinutes(end) <= timeToMinutes(start)) {
+    throw new Error('La hora de finalización debe ser posterior a la de inicio.');
+  }
+
+  const item = {
+    id: editingScheduleId || `schedule-${crypto.randomUUID()}`,
+    title: subject.name,
+    subjectId,
+    day: Number($('#schedule-day').value),
+    start,
+    end,
+    teacher: $('#schedule-teacher').value.trim(),
+    room: $('#schedule-room').value.trim(),
+    updatedAt: new Date().toISOString()
+  };
+
+  state.schedule = Array.isArray(state.schedule)
+    ? state.schedule
+    : [];
+
+  const index = state.schedule.findIndex(
+    (entry) => entry.id === editingScheduleId
+  );
+
+  if (index >= 0) {
+    state.schedule[index] = item;
+  } else {
+    state.schedule.push(item);
+  }
+
+  await save();
+  editingScheduleId = null;
+  closeDialog();
+  renderAll();
+  navigate('schedule');
+}
+
+async function deleteScheduleItem(id) {
+  const item = state.schedule.find((entry) => entry.id === id);
+
+  if (!item || !window.confirm(`Queres eliminar la clase "${scheduleSubjectName(item)}"?`)) {
+    return;
+  }
+
+  state.schedule = state.schedule.filter((entry) => entry.id !== id);
+  await save();
+  renderAll();
+}
+
+function renderAll() {
+  if (!state) {
+    return;
+  }
+
+  removeSharedSection();
+  ensureSchedulePage();
+  ensureCareer();
+  paintIdentity();
+  renderDashboard();
+  renderPlan();
+  renderCalendar();
+  renderSchedule();
+  renderNotes();
+  renderProjects();
+  renderStats();
+  renderSettings();
+  renderProfile();
+  renderNotifications();
+}
+
+function renderDashboard() {
+  const total = state.subjects.length;
+
+  const done =
+    state.subjects.filter(approved).length;
+
+  const current =
+    state.subjects.filter(
+      (item) => item.status === 'current'
+    ).length;
+
+  const finals =
+    state.subjects.filter(
+      (item) => item.status === 'pendingFinal'
+    ).length;
+
+  const percentage = total
+    ? Math.round((done / total) * 100)
+    : 0;
+
+  $('#metrics').innerHTML = [
+    [
+      'Avance total',
+      `${percentage}%`,
+      `${done} de ${total} materias`
+    ],
+    ['Aprobadas', done, 'promoción o final'],
+    ['Cursando', current, 'materias activas'],
+    ['Finales pendientes', finals, 'para rendir']
+  ]
+    .map(
+      ([label, value, note]) => `
+        <div class="metric">
+          <div class="metric-label">${label}</div>
+          <div class="metric-value">${value}</div>
+          <div class="metric-note">${note}</div>
+        </div>
+      `
+    )
+    .join('');
+
+  $('#progress-value').textContent =
+    `${percentage}%`;
+
+  $('#progress-bar').style.width =
+    `${percentage}%`;
+
+  $('#progress-note').textContent =
+    `${done} aprobadas de ${total} materias`;
+
+  const active =
+    state.subjects.filter(
+      (item) => item.status === 'current'
+    );
+
+  $('#current-subjects').innerHTML =
+    active.length
+      ? active
+          .map(
+            (item) => `
+              <div class="mini-row">
+                <span
+                  class="color-bar"
+                  style="background:${statusColor(
+                    item.status
+                  )}"
+                ></span>
+
+                <div class="row-main">
+                  <strong>
+                    ${escapeHtml(item.name)}
+                  </strong>
+
+                  <small>
+                    ${escapeHtml(
+                      item.teacher || 'Sin docente'
+                    )}
+                    -
+                    ${escapeHtml(
+                      item.term || 'Sin período'
+                    )}
+                  </small>
+                </div>
+              </div>
+            `
+          )
+          .join('')
+      : '<div class="empty">No hay materias marcadas como cursando.</div>';
+
+  const events = [...state.events]
+    .sort((a, b) =>
+      a.date.localeCompare(b.date)
+    )
+    .slice(0, 3);
+
+  $('#upcoming-events').innerHTML =
+    events.length
+      ? events.map(eventRow).join('')
+      : '<div class="empty">No hay eventos próximos.</div>';
+}
+
+function eventRow(event) {
+  const date = new Date(`${event.date}T12:00:00`);
+
+  return `
+    <div class="event-row">
+      <div class="date-tile">
+        <b>${String(date.getDate()).padStart(2, '0')}</b>
+        ${date
+          .toLocaleDateString('es-AR', {
+            month: 'short'
+          })
+          .replace('.', '')
+          .toUpperCase()}
+      </div>
+
+      <div class="row-main">
+        <strong>${escapeHtml(event.title)}</strong>
+
+        <small>
+          ${escapeHtml(subjectName(event.subjectId))}
+          - ${event.time || 'sin horario'}
+          - ${escapeHtml(
+            event.reminder || 'sin recordatorio'
+          )}
+        </small>
+      </div>
+    </div>
+  `;
+}
+
+function renderPlan() {
+  const search =
+    ($('#subject-search')?.value || '')
+      .toLowerCase();
+
+  const filter =
+    $('#subject-filter')?.value || 'all';
+
+  const filtered = state.subjects.filter(
+    (item) =>
+      (
+        !search ||
+        `${item.name} ${item.code}`
+          .toLowerCase()
+          .includes(search)
+      ) &&
+      (
+        filter === 'all' ||
+        item.status === filter
+      )
+  );
+
+  const select = $('#subject-filter');
+
+  if (select) {
+    const selectedFilter = select.value || 'all';
+
+    select.innerHTML = `
+      <option value="all">Todos los estados</option>
+      ${statusEntries()
+        .map(
+          ([key, value]) =>
+            `<option value="${escapeHtml(key)}">${escapeHtml(value.label)}</option>`
+        )
+        .join('')}
+    `;
+
+    if (
+      [...select.options].some(
+        (option) => option.value === selectedFilter
+      )
+    ) {
+      select.value = selectedFilter;
+    }
+  }
+
+  $('#legend').innerHTML =
+    statusEntries()
+      .map(
+        ([key, value]) => `
+          <span class="legend-item">
+            <i
+              class="legend-dot"
+              style="background:${statusColor(key)}"
+            ></i>
+            ${escapeHtml(value.label)}
+          </span>
+        `
+      )
+      .join('');
+
+  const years = [
+    ...new Set(
+      filtered.map((item) => item.year)
+    )
+  ].sort((a, b) => a - b);
+
+  $('#plan-list').innerHTML =
+    years.length
+      ? years
+          .map((year) => {
+            const subjects =
+              filtered.filter(
+                (subject) =>
+                  subject.year === year
+              );
+
+            return `
+              <section class="year-section">
+                <div class="year-heading">
+                  <strong>Nivel ${year}</strong>
+
+                  <span>
+                    ${subjects.filter(approved).length}/${subjects.length}
+                    aprobadas
+                  </span>
+                </div>
+
+                <div class="subject-grid">
+                  ${subjects
+                    .map(subjectCard)
+                    .join('')}
+                </div>
+              </section>
+            `;
+          })
+          .join('')
+      : '<div class="empty">No encontramos materias con ese filtro.</div>';
+}
+
+function subjectCard(subject) {
+  const grade = displayGrade(subject);
+
+  return `
+    <article
+      class="subject-card"
+      style="--subject-color:${statusColor(
+        subject.status
+      )}"
+    >
+      <div class="subject-top">
+        <div>
+          <div class="subject-code">
+            ${escapeHtml(subject.code || '')}
+          </div>
+
+          <h4>${escapeHtml(subject.name)}</h4>
+        </div>
+
+        <span class="chip">
+          ${escapeHtml(statusInfo(subject.status).label)}
+        </span>
+      </div>
+
+      <div class="subject-bottom">
+        <div class="grade">
+          ${grade ?? '—'}
+
+          <small>
+            ${
+              subject.finalGrade != null
+                ? 'nota final'
+                : subject.courseGrade != null
+                ? 'cursada'
+                : 'sin nota'
+            }
+          </small>
+        </div>
+
+        <button
+          class="text-button"
+          data-action="edit-subject"
+          data-id="${subject.id}"
+        >
+          Editar →
+        </button>
+      </div>
+    </article>
+  `;
+}
+
+function renderCalendar() {
+  const filter =
+    $('#event-filter')?.value || 'all';
+
+  const year =
+    calendarCursor.getFullYear();
+
+  const month =
+    calendarCursor.getMonth();
+
+  const firstWeekday =
+    (new Date(year, month, 1).getDay() + 6) % 7;
+
+  const today = isoDate(new Date());
+  const cells = [];
+
+  $('#calendar-month-label').textContent =
+    calendarCursor
+      .toLocaleDateString('es-AR', {
+        month: 'long',
+        year: 'numeric'
+      })
+      .replace(/^./, (letter) =>
+        letter.toUpperCase()
+      );
+
+  for (let index = 0; index < 42; index += 1) {
+    const date = new Date(
+      year,
+      month,
+      index - firstWeekday + 1
+    );
+
+    const key = isoDate(date);
+    const outside = date.getMonth() !== month;
+
+    const events = state.events.filter(
+      (event) =>
+        event.date === key &&
+        (
+          filter === 'all' ||
+          event.type === filter
+        )
+    );
+
+    cells.push(`
+      <button
+        class="month-day ${outside ? 'outside' : ''} ${
+          key === selectedCalendarDate ? 'selected' : ''
+        } ${key === today ? 'today' : ''}"
+        data-calendar-date="${key}"
+        aria-label="${longDate(key)}"
+      >
+        <span class="day-number">
+          ${date.getDate()}
+        </span>
+
+        <span class="day-events">
+          ${events
+            .slice(0, 3)
+            .map(
+              (_, index) =>
+                `<i class="day-event-line ${
+                  index ? 'light' : ''
+                }"></i>`
+            )
+            .join('')}
+        </span>
+      </button>
+    `);
+  }
+
+  $('#month-grid').innerHTML =
+    cells.join('');
+
+  const selected = state.events
+    .filter(
+      (event) =>
+        event.date === selectedCalendarDate &&
+        (
+          filter === 'all' ||
+          event.type === filter
+        )
+    )
+    .sort((a, b) =>
+      (a.time || '').localeCompare(
+        b.time || ''
+      )
+    );
+
+  $('#selected-day-label').textContent =
+    longDate(selectedCalendarDate)
+      .replace(/^./, (letter) =>
+        letter.toUpperCase()
+      );
+
+  $('#event-count').textContent =
+    `${selected.length} evento${
+      selected.length === 1 ? '' : 's'
+    }`;
+
+  $('#calendar-list').innerHTML =
+    selected.length
+      ? selected
+          .map(
+            (event) => `
+              ${eventRow(event)}
+
+              <button
+                class="text-button calendar-delete"
+                data-action="delete-event"
+                data-id="${event.id}"
+              >
+                Eliminar
+              </button>
+            `
+          )
+          .join('')
+      : '<div class="empty">No hay eventos para este día.</div>';
+}
+
+function renderNotes() {
+  ensureNotesActions();
+
+  const search =
+    ($('#note-search')?.value || '')
+      .toLowerCase();
+
+  const filter =
+    $('#note-filter')?.value || 'all';
+
+  const noteFilter = $('#note-filter');
+
+  if (
+    noteFilter &&
+    noteFilter.options.length === 1
+  ) {
+    noteFilter.insertAdjacentHTML(
+      'beforeend',
+      state.subjects
+        .map(
+          (subject) =>
+            `<option value="${subject.id}">${escapeHtml(
+              subject.name
+            )}</option>`
+        )
+        .join('')
+    );
+  }
+
+  const notes = state.notes.filter(
+    (note) =>
+      (
+        !search ||
+        `${note.title} ${note.body || ''} ${
+          (note.tags || []).join(' ')
+        }`
+          .toLowerCase()
+          .includes(search)
+      ) &&
+      (
+        filter === 'all' ||
+        note.subjectId === filter
+      )
+  );
+
+  $('#notes-list').innerHTML =
+    notes.length
+      ? notes
+          .map(
+            (note) => `
+              <article class="note-card">
+                <div class="note-type">
+                  ${
+                    note.type === 'file'
+                      ? '▣'
+                      : note.type === 'link'
+                      ? '↗'
+                      : '✎'
+                  }
+                </div>
+
+                <div class="row-main">
+                  <h4>${escapeHtml(note.title)}</h4>
+
+                  <div class="note-rich-preview">
+                    ${noteContentMarkup(note)}
+                  </div>
+
+                  <div class="note-meta">
+                    ${escapeHtml(
+                      subjectName(note.subjectId)
+                    )}
+
+                    ${note.folder ? ` - ${escapeHtml(note.folder)}` : ''}
+
+                    ${(note.tags || []).map((tag) => `
+                      <span class="tag">${escapeHtml(tag)}</span>
+                    `).join('')}
+
+                    <button
+                      class="text-button"
+                      data-action="delete-note"
+                      data-id="${note.id}"
+                    >
+                      Eliminar
+                    </button>
+                  </div>
+                </div>
+              </article>
+            `
+          )
+          .join('')
+      : '<div class="empty">Todavía no hay apuntes.</div>';
+}
+
+function noteContentMarkup(note) {
+  if (note.type === 'file') {
+    const fileName = note.fileName || 'Archivo adjunto';
+
+    return note.fileData
+      ? `<a class="note-file-link" href="${escapeHtml(note.fileData)}" download="${escapeHtml(fileName)}">${escapeHtml(fileName)} - Descargar</a>`
+      : escapeHtml(fileName);
+  }
+
+  if (note.type === 'link') {
+    const link = safeExternalUrl(note.body);
+
+    return link
+      ? `<a class="note-file-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Abrir enlace</a>`
+      : escapeHtml(note.body || '');
+  }
+
+  return sanitizeRichText(note.body || '');
+}
+
+function ensureNotesActions() {
+  const header = $('#page-notes .page-head');
+
+  if (!header || header.querySelector('[data-action="new-material"]')) {
+    return;
+  }
+
+  const newNoteButton = header.querySelector('[data-action="new-note"]');
+
+  if (!newNoteButton) {
+    return;
+  }
+
+  const lead = header.querySelector('.lead');
+
+  if (lead) {
+    lead.textContent =
+      'Escribí tus apuntes o agregá material desde tu computadora.';
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'page-head-actions';
+
+  const materialButton = document.createElement('button');
+  materialButton.className = 'button';
+  materialButton.type = 'button';
+  materialButton.dataset.action = 'new-material';
+  materialButton.textContent = 'Agregar material';
+
+  newNoteButton.classList.remove('primary');
+  newNoteButton.classList.add('primary');
+  newNoteButton.textContent = 'Nuevo apunte';
+
+  newNoteButton.replaceWith(actions);
+  actions.append(materialButton, newNoteButton);
+}
+
+function renderProjects() {
+  const list = $('#projects-list');
+
+  if (!list || !state) {
+    return;
+  }
+
+  const search = ($('#project-search')?.value || '')
+    .trim()
+    .toLowerCase();
+
+  const projects = state.projects.filter((project) =>
+    !search ||
+    `${project.title} ${project.description} ${(project.technologies || []).join(' ')}`
+      .toLowerCase()
+      .includes(search)
+  );
+
+  list.innerHTML = projects.length
+    ? projects.map((project) => {
+        const links = [
+          ['Repositorio', project.repositoryUrl],
+          ['Demo', project.demoUrl],
+          ['Portfolio', project.portfolioUrl]
+        ]
+          .map(([label, value]) => [label, safeExternalUrl(value)])
+          .filter(([, value]) => value);
+
+        return `
+          <article class="project-card">
+            <div class="project-card-head">
+              <div>
+                <p class="eyebrow">Proyecto</p>
+                <h3>${escapeHtml(project.title)}</h3>
+              </div>
+              <button
+                class="text-button"
+                data-action="edit-project"
+                data-id="${escapeHtml(project.id)}"
+              >
+                Editar
+              </button>
+            </div>
+
+            <p class="project-description">
+              ${escapeHtml(project.description || 'Sin descripción.')}
+            </p>
+
+            <div class="project-tags">
+              ${(project.technologies || []).map((technology) => `
+                <span class="tag">${escapeHtml(technology)}</span>
+              `).join('')}
+            </div>
+
+            <div class="project-card-footer">
+              <div class="project-links">
+                ${links.map(([label, value]) => `
+                  <a href="${escapeHtml(value)}" target="_blank" rel="noopener noreferrer">
+                    ${escapeHtml(label)}
+                  </a>
+                `).join('')}
+              </div>
+              <button
+                class="text-button danger-button"
+                data-action="delete-project"
+                data-id="${escapeHtml(project.id)}"
+              >
+                Eliminar
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('')
+    : '<div class="empty">Todavía no hay proyectos cargados.</div>';
+}
+
+function openProjectForm(id = null) {
+  editingProjectId = id;
+
+  const project = id
+    ? state.projects.find((item) => item.id === id)
+    : {
+        title: '',
+        description: '',
+        technologies: [],
+        repositoryUrl: '',
+        demoUrl: '',
+        portfolioUrl: ''
+      };
+
+  if (!project) {
+    return;
+  }
+
+  openDialog(
+    id ? 'Editar proyecto' : 'Nuevo proyecto',
+    `
+      <form id="project-form">
+        <div class="field">
+          <label for="project-title">Nombre del proyecto</label>
+          <input
+            class="input"
+            id="project-title"
+            value="${escapeHtml(project.title)}"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="project-description">Descripción</label>
+          <textarea
+            class="textarea"
+            id="project-description"
+            rows="4"
+            placeholder="Qué hiciste, qué problema resolviste y cuál fue tu aporte."
+          >${escapeHtml(project.description)}</textarea>
+        </div>
+
+        <div class="field">
+          <label for="project-technologies">Tecnologías</label>
+          <input
+            class="input"
+            id="project-technologies"
+            value="${escapeHtml((project.technologies || []).join(', '))}"
+            placeholder="JavaScript, Node.js, SQL"
+          >
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="project-repository">Repositorio</label>
+            <input
+              class="input"
+              id="project-repository"
+              type="url"
+              value="${escapeHtml(project.repositoryUrl)}"
+              placeholder="https://github.com/..."
+            >
+          </div>
+
+          <div class="field">
+            <label for="project-demo">Demo o enlace</label>
+            <input
+              class="input"
+              id="project-demo"
+              type="url"
+              value="${escapeHtml(project.demoUrl)}"
+              placeholder="https://..."
+            >
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="project-portfolio">Portfolio</label>
+          <input
+            class="input"
+            id="project-portfolio"
+            type="url"
+            value="${escapeHtml(project.portfolioUrl)}"
+            placeholder="https://..."
+          >
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">
+            Cancelar
+          </button>
+          <button class="button primary">Guardar proyecto</button>
+        </div>
+      </form>
+    `
+  );
+}
+
+async function submitProject() {
+  const title = $('#project-title').value.trim();
+
+  if (!title) {
+    throw new Error('Escribí un nombre para el proyecto.');
+  }
+
+  const project = {
+    id: editingProjectId || `project-${crypto.randomUUID()}`,
+    title,
+    description: $('#project-description').value.trim(),
+    technologies: $('#project-technologies').value
+      .split(',')
+      .map((technology) => technology.trim())
+      .filter(Boolean),
+    repositoryUrl: safeExternalUrl($('#project-repository').value),
+    demoUrl: safeExternalUrl($('#project-demo').value),
+    portfolioUrl: safeExternalUrl($('#project-portfolio').value),
+    updatedAt: new Date().toISOString()
+  };
+
+  const existing = editingProjectId
+    ? state.projects.find((item) => item.id === editingProjectId)
+    : null;
+
+  if (existing) {
+    Object.assign(existing, project);
+  } else {
+    state.projects.unshift(project);
+  }
+
+  await save();
+  editingProjectId = null;
+  closeDialog();
+  renderAll();
+  navigate('projects');
+}
+
+async function deleteProject(id) {
+  const project = state.projects.find((item) => item.id === id);
+
+  if (!project || !window.confirm(`¿Querés eliminar "${project.title}"?`)) {
+    return;
+  }
+
+  state.projects = state.projects.filter((item) => item.id !== id);
+  await save();
+  renderAll();
+}
+
+function renderStats() {
+  const total = state.subjects.length;
+
+  const counts = Object.fromEntries(
+    statusEntries().map(([key]) => [
+      key,
+      state.subjects.filter(
+        (item) => item.status === key
+      ).length
+    ])
+  );
+
+  const completed =
+    counts.promoted +
+    counts.approvedFinal;
+
+  $('#approved-percent').textContent =
+    `${total ? Math.round((completed / total) * 100) : 0}%`;
+
+  $('#stat-total').textContent =
+    `${total} materias`;
+
+  $('#stat-legend').innerHTML =
+    statusEntries()
+      .filter(([key]) => counts[key])
+      .map(
+        ([key, value]) => `
+          <div class="stat-line">
+            <span>
+              <i
+                class="legend-dot"
+                style="background:${statusColor(key)}"
+              ></i>
+              ${escapeHtml(value.label)}
+            </span>
+
+            <strong>${counts[key]}</strong>
+          </div>
+        `
+      )
+      .join('');
+
+  const years = [
+    ...new Set(
+      state.subjects.map((item) => item.year)
+    )
+  ].sort((a, b) => a - b);
+
+  $('#year-bars').innerHTML =
+    years
+      .map((year) => {
+        const subjects =
+          state.subjects.filter(
+            (item) => item.year === year
+          );
+
+        const done =
+          subjects.filter(approved).length;
+
+        return `
+          <div class="bar-row">
+            <span>Nivel ${year}</span>
+
+            <div class="bar-track">
+              <div
+                class="bar-fill"
+                style="width:${
+                  subjects.length
+                    ? (done / subjects.length) * 100
+                    : 0
+                }%"
+              ></div>
+            </div>
+
+            <span class="bar-value">
+              ${done}/${subjects.length}
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+
+  const graded = state.subjects.filter(
+    (item) => displayGrade(item) != null
+  );
+
+  const average = graded.length
+    ? (
+        graded.reduce(
+          (sum, item) =>
+            sum + Number(displayGrade(item)),
+          0
+        ) / graded.length
+      ).toFixed(1)
+    : '—';
+
+  $('#average-note').textContent =
+    `Promedio cargado: ${average}`;
+
+  $('#grade-bars').innerHTML =
+    graded
+      .map(
+        (item) => `
+          <div class="bar-row">
+            <span>${escapeHtml(item.name)}</span>
+
+            <div class="bar-track">
+              <div
+                class="bar-fill"
+                style="width:${
+                  Number(displayGrade(item)) * 10
+                }%"
+              ></div>
+            </div>
+
+            <span class="bar-value">
+              ${displayGrade(item)}/10
+            </span>
+          </div>
+        `
+      )
+      .join('');
+}
+
+function renderSettings() {
+  $('#colors').innerHTML =
+    statusEntries()
+      .map(
+        ([key, value]) => `
+          <div class="color-row">
+            <span class="color-name">
+              <i
+                class="color-preview"
+                style="background:${statusColor(key)}"
+              ></i>
+
+              ${escapeHtml(value.label)}
+            </span>
+
+            <select
+              class="select color-select"
+              data-status-color="${key}"
+            >
+              ${GRAYS.map(
+                (color) => `
+                  <option value="${color}" ${
+                    statusColor(key).toLowerCase() === color
+                      ? 'selected'
+                      : ''
+                  }>
+                    ${color}
+                  </option>
+                `
+              ).join('')}
+            </select>
+          </div>
+        `
+      )
+      .join('');
+}
+
+function renderProfile() {
+  if (!user || !state) {
+    return;
+  }
+
+  ensureCareer();
+
+  const preview = $('.profile-preview');
+
+  if (!preview) {
+    return;
+  }
+
+  preview.innerHTML = `
+    <div class="profile-photo-column">
+      <button
+        type="button"
+        class="avatar large profile-avatar-edit"
+        id="profile-avatar"
+        data-action="change-photo"
+        aria-label="Cambiar foto"
+      ></button>
+
+      <small class="profile-photo-hint">
+        Cambiar foto <br>
+        Formatos permitidos: JPG, PNG o WEBP - máximo 2 MB
+      </small>
+    </div>
+
+    <div class="profile-identity">
+      <h3 id="profile-preview-name">
+        ${escapeHtml(user.name || 'Mi perfil')}
+      </h3>
+
+      <small id="profile-preview-email">
+        ${escapeHtml(user.email || '')}
+      </small>
+    </div>
+  `;
+
+  setProfileAvatar(user);
+
+  $('#profile-form').innerHTML = `
+    <input
+      id="profile-photo"
+      type="file"
+      accept="image/*"
+      hidden
+    >
+
+    <div class="field">
+      <label for="profile-name">
+        Nombre
+      </label>
+
+      <input
+        class="input"
+        id="profile-name"
+        required
+        value="${escapeHtml(user.name || '')}"
+      >
+    </div>
+
+    <div class="settings-divider"></div>
+
+    <h3>Información académica</h3>
+
+    <p class="muted">
+      Estos datos forman parte de tu perfil.
+    </p>
+
+    <div class="form-grid">
+      ${careerFormHtml('profile')}
+    </div>
+
+    <section class="study-manager" aria-labelledby="study-manager-title">
+      <div class="study-manager-head">
+        <div>
+          <h3 id="study-manager-title">Mis estudios</h3>
+          <p class="muted">
+            Agrega carreras, cursos, certificaciones o talleres sin mezclar sus datos.
+          </p>
+        </div>
+
+        <button
+          class="button"
+          type="button"
+          data-action="new-study"
+        >
+          + Agregar estudio
+        </button>
+      </div>
+
+      <div id="study-list" class="study-list"></div>
+    </section>
+
+    <section class="status-manager" aria-labelledby="status-manager-title">
+      <div class="status-manager-head">
+        <div>
+          <h3 id="status-manager-title">Estados académicos</h3>
+          <p class="muted">
+            Personalizá los estados que aparecen en tu plan de estudios.
+          </p>
+        </div>
+
+        <button
+          class="button"
+          type="button"
+          data-action="new-status"
+        >
+          + Agregar estado
+        </button>
+      </div>
+
+      <div id="career-status-list" class="career-status-list"></div>
+    </section>
+
+    <p
+      class="form-error"
+      id="profile-error"
+    ></p>
+
+    <div class="dialog-actions">
+      <button class="button primary">
+        Guardar perfil
+      </button>
+    </div>
+  `;
+
+  updateCatalogFields('profile');
+  renderStudyManager();
+  renderStatusManager();
+}
+
+function renderStatusManager() {
+  const list = $('#career-status-list');
+
+  if (!list || !state) {
+    return;
+  }
+
+  list.innerHTML = statusEntries()
+    .map(([id, status]) => `
+      <div class="career-status-row">
+        <input
+          class="input"
+          value="${escapeHtml(status.label)}"
+          data-career-status-label="${escapeHtml(id)}"
+          aria-label="Nombre del estado"
+        >
+
+        <select
+          class="select"
+          data-career-status-color="${escapeHtml(id)}"
+          aria-label="Color del estado"
+        >
+          ${GRAYS.map((color) => `
+            <option value="${color}" ${
+              status.color.toLowerCase() === color
+                ? 'selected'
+                : ''
+            }>
+              ${color}
+            </option>
+          `).join('')}
+        </select>
+
+        <button
+          class="button danger-button"
+          type="button"
+          data-action="delete-status"
+          data-id="${escapeHtml(id)}"
+          ${status.system ? 'disabled' : ''}
+        >
+          Eliminar
+        </button>
+      </div>
+    `)
+    .join('');
+}
+
+function openStatusForm() {
+  openDialog(
+    'Agregar estado académico',
+    `
+      <form id="status-form">
+        <div class="field">
+          <label for="status-label">Nombre del estado</label>
+          <input
+            class="input"
+            id="status-label"
+            placeholder="Por ejemplo: Regularizada"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="status-color">Color</label>
+          <select class="select" id="status-color">
+            ${GRAYS.map((color) => `
+              <option value="${color}">${color}</option>
+            `).join('')}
+          </select>
+        </div>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button"
+            data-action="close-dialog"
+          >
+            Cancelar
+          </button>
+          <button class="button primary">
+            Guardar estado
+          </button>
+        </div>
+      </form>
+    `
+  );
+}
+
+async function submitStatus() {
+  const label = $('#status-label').value.trim();
+
+  if (!label) {
+    throw new Error('Escribí un nombre para el estado.');
+  }
+
+  ensureCareer();
+
+  state.career.statuses.push({
+    id: `custom-${crypto.randomUUID()}`,
+    label,
+    color: $('#status-color').value,
+    system: false
+  });
+
+  await save();
+  closeDialog();
+  renderAll();
+  navigate('profile');
+}
+
+async function deleteStatus(id) {
+  ensureCareer();
+
+  const status = state.career.statuses.find(
+    (item) => item.id === id
+  );
+
+  if (!status || status.system) {
+    return;
+  }
+
+  if (!window.confirm(`¿Querés eliminar el estado "${status.label}"?`)) {
+    return;
+  }
+
+  state.career.statuses = state.career.statuses.filter(
+    (item) => item.id !== id
+  );
+
+  state.subjects.forEach((subject) => {
+    if (subject.status === id) {
+      subject.status = 'pending';
+    }
+  });
+
+  await save();
+  renderAll();
+  navigate('profile');
+}
+
+function renderStudyManager() {
+  const list = $('#study-list');
+
+  if (!list || !state) {
+    return;
+  }
+
+  ensureCareer();
+
+  list.innerHTML = state.studyPlans
+    .map((study) => {
+      const career = study.career || {};
+      const institution =
+        career.institution ||
+        career.universityName ||
+        'Institución sin cargar';
+      const title =
+        study.title ||
+        career.name ||
+        career.careerName ||
+        'Estudio sin nombre';
+      const isActive =
+        study.id === state.activeStudyId;
+
+      return `
+        <article class="study-card ${isActive ? 'active' : ''}">
+          <div class="study-card-copy">
+            <div class="study-card-title-row">
+              <h4>${escapeHtml(title)}</h4>
+              <span class="tag">${escapeHtml(
+                studyTypeLabel(study.type)
+              )}</span>
+            </div>
+            <p>${escapeHtml(institution)}</p>
+            <small>
+              ${isActive ? 'Estudio activo' : 'No activo'}
+              - ${study.subjects.length} materia(s)
+            </small>
+          </div>
+
+          <div class="study-card-actions">
+            ${isActive ? '' : `
+              <button
+                class="button"
+                type="button"
+                data-action="activate-study"
+                data-id="${escapeHtml(study.id)}"
+              >
+                Usar este
+              </button>
+            `}
+            <button
+              class="button"
+              type="button"
+              data-action="edit-study"
+              data-id="${escapeHtml(study.id)}"
+            >
+              Editar
+            </button>
+            <button
+              class="button danger-button"
+              type="button"
+              data-action="delete-study"
+              data-id="${escapeHtml(study.id)}"
+              ${state.studyPlans.length === 1 ? 'disabled' : ''}
+            >
+              Eliminar
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function openStudyForm(id = null) {
+  ensureCareer();
+  editingStudyId = id;
+
+  const study = id
+    ? state.studyPlans.find((item) => item.id === id)
+    : {
+        id: null,
+        type: 'career',
+        title: '',
+        career: {
+          universityId: '',
+          universityName: '',
+          institution: '',
+          facultyId: '',
+          facultyName: '',
+          careerId: '',
+          careerName: '',
+          name: '',
+          periodLabel: 'Período',
+          periodType: 'personalizado',
+          promotionThreshold: null,
+          passingMinimum: 4,
+          finalMinimum: 4,
+          statuses: defaultStatusDefinitions()
+        }
+      };
+
+  if (!study) {
+    return;
+  }
+
+  const previousCareer = state.career;
+  const currentActiveStudy = state.studyPlans.find(
+    (item) => item.id === state.activeStudyId
+  );
+  const previousActiveCareer = currentActiveStudy?.career;
+
+  state.career = {
+    ...previousCareer,
+    ...(study.career || {})
+  };
+
+  if (currentActiveStudy) {
+    currentActiveStudy.career = state.career;
+  }
+
+  openDialog(
+    id ? 'Editar estudio' : 'Agregar estudio',
+    `
+      <form id="study-form">
+        <div class="field">
+          <label for="study-type">Tipo de estudio</label>
+          <select class="select" id="study-type">
+            ${[
+              ['career', 'Carrera'],
+              ['course', 'Curso'],
+              ['certification', 'Certificación'],
+              ['diploma', 'Diplomatura'],
+              ['workshop', 'Taller'],
+              ['postgraduate', 'Posgrado'],
+              ['rotation', 'Rotación']
+            ].map(([value, label]) => `
+              <option value="${value}" ${study.type === value ? 'selected' : ''}>
+                ${label}
+              </option>
+            `).join('')}
+          </select>
+        </div>
+
+        <div class="form-grid">
+          ${careerFormHtml('study')}
+        </div>
+
+        <p class="muted study-form-help">
+          Para cursos y talleres, usá "Otra" en universidad, facultad o carrera cuando corresponda.
+        </p>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button"
+            data-action="close-dialog"
+          >
+            Cancelar
+          </button>
+          <button class="button primary">
+            Guardar estudio
+          </button>
+        </div>
+      </form>
+    `
+  );
+
+  updateCatalogFields('study');
+  $('#study-type').value = study.type || 'career';
+  state.career = previousCareer;
+
+  if (currentActiveStudy) {
+    currentActiveStudy.career = previousActiveCareer;
+  }
+}
+
+async function activateStudy(id) {
+  ensureCareer();
+  syncActiveStudy();
+
+  const study = state.studyPlans.find(
+    (item) => item.id === id
+  );
+
+  if (!study) {
+    return;
+  }
+
+  state.activeStudyId = study.id;
+  state.career = study.career;
+  state.subjects = study.subjects;
+  state.events = study.events;
+  state.notes = study.notes;
+  state.folders = study.folders;
+  state.projects = study.projects;
+  state.schedule = study.schedule;
+
+  await save();
+  renderAll();
+  navigate('profile');
+}
+
+async function deleteStudy(id) {
+  ensureCareer();
+
+  if (state.studyPlans.length <= 1) {
+    throw new Error(
+      'Necesitás conservar al menos un estudio.'
+    );
+  }
+
+  const study = state.studyPlans.find(
+    (item) => item.id === id
+  );
+
+  if (!study) {
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `¿Queres eliminar "${study.title || 'este estudio'}"? También se quitaran sus materias, eventos y apuntes.`
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  const wasActive = state.activeStudyId === id;
+  state.studyPlans = state.studyPlans.filter(
+    (item) => item.id !== id
+  );
+
+  if (wasActive) {
+    const next = state.studyPlans[0];
+    state.activeStudyId = next.id;
+    state.career = next.career;
+    state.subjects = next.subjects;
+    state.events = next.events;
+    state.notes = next.notes;
+    state.folders = next.folders;
+    state.projects = next.projects;
+    state.schedule = next.schedule;
+  }
+
+  await save();
+  renderAll();
+  navigate('profile');
+}
+
+function openDialog(title, html) {
+  $('#dialog-title').textContent = title;
+  $('#dialog-body').innerHTML = html;
+  $('#dialog').showModal();
+}
+
+function closeDialog() {
+  if ($('#dialog').open) {
+    $('#dialog').close();
+  }
+}
+
+function subjectOptions() {
+  return state.subjects
+    .map(
+      (subject) =>
+        `<option value="${subject.id}">${escapeHtml(
+          subject.name
+        )}</option>`
+    )
+    .join('');
+}
+
+function openSubjectForm(id = null) {
+  editingSubjectId = id;
+
+  const subject = id
+    ? subjectById(id)
+    : {
+        name: '',
+        code: '',
+        year: 1,
+        term: '',
+        status: 'pending',
+        courseGrade: '',
+        finalGrade: '',
+        teacher: ''
+      };
+
+  openDialog(
+    id ? 'Editar materia' : 'Nueva materia',
+    `
+      <form id="subject-form">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="subject-name">
+              Nombre de la materia
+            </label>
+
+            <input
+              class="input"
+              id="subject-name"
+              required
+              value="${escapeHtml(subject.name)}"
+            >
+          </div>
+
+          <div class="field">
+            <label for="subject-code">
+              Código
+            </label>
+
+            <input
+              class="input"
+              id="subject-code"
+              value="${escapeHtml(subject.code || '')}"
+            >
+          </div>
+
+          <div class="field">
+            <label for="subject-teacher">
+              Docente
+            </label>
+
+            <input
+              class="input"
+              id="subject-teacher"
+              value="${escapeHtml(subject.teacher || '')}"
+            >
+          </div>
+
+          <div class="field">
+            <label for="subject-year">
+              Año o nivel
+            </label>
+
+            <input
+              class="input"
+              id="subject-year"
+              type="number"
+              min="1"
+              value="${subject.year || 1}"
+            >
+          </div>
+
+          <div class="field">
+            <label for="subject-term">
+              ${escapeHtml(state.career.periodLabel)}
+            </label>
+
+            <input
+              class="input"
+              id="subject-term"
+              required
+              value="${escapeHtml(subject.term || '')}"
+              placeholder="Ej.: 1° cuatrimestre"
+            >
+          </div>
+
+          <div class="field">
+            <label for="course-grade">
+              Nota de cursada
+            </label>
+
+            <input
+              class="input"
+              id="course-grade"
+              type="number"
+              min="0"
+              max="10"
+              step="0.1"
+              value="${subject.courseGrade ?? ''}"
+            >
+          </div>
+
+          <div class="field">
+            <label for="final-grade">
+              Nota de examen final
+            </label>
+
+            <input
+              class="input"
+              id="final-grade"
+              type="number"
+              min="0"
+              max="10"
+              step="0.1"
+              value="${subject.finalGrade ?? ''}"
+            >
+          </div>
+
+          <div class="field full">
+            <label for="subject-status">
+              Estado
+            </label>
+
+            <select
+              class="select"
+              id="subject-status"
+            >
+              ${statusEntries()
+                .map(
+                  ([key, value]) => `
+                    <option value="${key}" ${
+                      subject.status === key
+                        ? 'selected'
+                        : ''
+                    }>
+                      ${escapeHtml(value.label)}
+                    </option>
+                  `
+                )
+                .join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button"
+            data-action="close-dialog"
+          >
+            Cancelar
+          </button>
+
+          <button class="button primary">
+            Guardar materia
+          </button>
+        </div>
+      </form>
+    `
+  );
+}
+
+function openEventForm() {
+  openDialog(
+    'Agendar evento',
+    `
+      <form id="event-form">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="event-title">
+              Título
+            </label>
+
+            <input
+              class="input"
+              id="event-title"
+              required
+            >
+          </div>
+
+          <div class="field">
+            <label for="event-type">
+              Tipo
+            </label>
+
+            <select
+              class="select"
+              id="event-type"
+            >
+              <option value="parcial">Parcial</option>
+              <option value="final">Final</option>
+              <option value="entrega">Entrega</option>
+              <option value="otro">Otro</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="event-subject">
+              Materia
+            </label>
+
+            <select
+              class="select"
+              id="event-subject"
+            >
+              <option value="">Sin materia</option>
+              ${subjectOptions()}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="event-date">
+              Fecha
+            </label>
+
+            <input
+              class="input"
+              id="event-date"
+              type="date"
+              required
+            >
+          </div>
+
+          <div class="field">
+            <label for="event-time">
+              Hora
+            </label>
+
+            <input
+              class="input"
+              id="event-time"
+              type="time"
+            >
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button"
+            data-action="close-dialog"
+          >
+            Cancelar
+          </button>
+
+          <button class="button primary">
+            Guardar evento
+          </button>
+        </div>
+      </form>
+    `
+  );
+}
+
+function openNoteForm() {
+  openDialog(
+    'Nuevo apunte',
+    `
+      <form id="note-form">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="note-title">
+              Título
+            </label>
+
+            <input
+              class="input"
+              id="note-title"
+              required
+            >
+          </div>
+
+          <div class="field">
+            <label for="note-subject">
+              Materia
+            </label>
+
+            <select
+              class="select"
+              id="note-subject"
+              required
+            >
+              ${subjectOptions()}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="note-type">
+              Tipo
+            </label>
+
+            <select
+              class="select"
+              id="note-type"
+            >
+              <option value="text">Texto</option>
+              <option value="link">Enlace</option>
+              <option value="file">Archivo</option>
+            </select>
+          </div>
+
+          <div class="field full">
+            <label for="note-body">Contenido o enlace</label>
+
+            <div class="rich-editor" data-editor>
+              <div class="rich-toolbar" role="toolbar" aria-label="Formato del apunte">
+                <button type="button" class="rich-tool" data-editor-command="bold" title="Negrita"><b>N</b></button>
+                <button type="button" class="rich-tool" data-editor-command="italic" title="Cursiva"><i>C</i></button>
+                <button type="button" class="rich-tool" data-editor-command="underline" title="Subrayado"><u>S</u></button>
+                <button type="button" class="rich-tool" data-editor-command="formatBlock" data-editor-value="h2" title="Título">T1</button>
+                <button type="button" class="rich-tool" data-editor-command="formatBlock" data-editor-value="h3" title="Subtítulo">T2</button>
+                <button type="button" class="rich-tool" data-editor-command="insertUnorderedList" title="Lista">Lista</button>
+                <button type="button" class="rich-tool" data-editor-command="insertOrderedList" title="Lista numerada">Numerada</button>
+                <button type="button" class="rich-tool" data-editor-command="createLink" title="Agregar enlace">Enlace</button>
+              </div>
+
+              <div
+                class="rich-editor-content"
+                id="note-body"
+                contenteditable="true"
+                role="textbox"
+                aria-multiline="true"
+                data-placeholder="Escribí tu apunte acá..."
+              ></div>
+            </div>
+          </div>
+
+          <div class="field full">
+            <label for="note-file">
+              Archivo opcional
+            </label>
+
+            <input
+              class="input"
+              id="note-file"
+              type="file"
+            >
+          </div>
+
+          <div class="field full">
+            <label for="note-tags">
+              Etiquetas
+            </label>
+
+            <input
+              class="input"
+              id="note-tags"
+              placeholder="parcial, resumen"
+            >
+          </div>
+
+          <div class="field full">
+            <label for="note-folder">Carpeta</label>
+            <input
+              class="input"
+              id="note-folder"
+              list="note-folder-options"
+              placeholder="Por ejemplo: Matemática"
+            >
+            <datalist id="note-folder-options">
+              ${state.folders.map((folder) => `
+                <option value="${escapeHtml(folder)}"></option>
+              `).join('')}
+            </datalist>
+          </div>
+        </div>
+
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="button"
+            data-action="close-dialog"
+          >
+            Cancelar
+          </button>
+
+          <button class="button primary">
+            Guardar apunte
+          </button>
+        </div>
+      </form>
+    `
+  );
+
+  $('#note-type')?.closest('.field')?.remove();
+  $('#note-file')?.closest('.field')?.remove();
+}
+
+function openMaterialForm() {
+  openDialog(
+    'Agregar material',
+    `
+      <form id="material-form">
+        <div class="field">
+          <label for="material-title">Nombre del material</label>
+          <input class="input" id="material-title" required>
+        </div>
+
+        <div class="field">
+          <label for="material-subject">Materia</label>
+          <select class="select" id="material-subject" required>
+            ${subjectOptions()}
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="material-kind">Qué querés agregar</label>
+          <select class="select" id="material-kind">
+            <option value="file">Subir un archivo</option>
+            <option value="link">Guardar un enlace</option>
+          </select>
+        </div>
+
+        <div class="field" id="material-file-field">
+          <label for="material-file">Archivo</label>
+          <input class="input" id="material-file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,image/*">
+          <small>PDF, imágenes y documentos. Máximo 10 MB.</small>
+        </div>
+
+        <div class="field hidden" id="material-link-field">
+          <label for="material-link">Enlace</label>
+          <input class="input" id="material-link" type="url" placeholder="https://...">
+        </div>
+
+        <div class="field">
+          <label for="material-tags">Etiquetas</label>
+          <input class="input" id="material-tags" placeholder="teoría, parcial">
+        </div>
+
+        <div class="field">
+          <label for="material-folder">Carpeta</label>
+          <input class="input" id="material-folder" list="material-folder-options" placeholder="Por ejemplo: Unidad 1">
+          <datalist id="material-folder-options">
+            ${state.folders.map((folder) => `
+              <option value="${escapeHtml(folder)}"></option>
+            `).join('')}
+          </datalist>
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">Cancelar</button>
+          <button class="button primary">Guardar material</button>
+        </div>
+      </form>
+    `
+  );
+}
+
+async function submitSubject() {
+  const courseGrade =
+    numberOrNull($('#course-grade').value);
+
+  const finalGrade =
+    numberOrNull($('#final-grade').value);
+
+  const threshold =
+    numberOrNull(
+      state.career.promotionThreshold
+    );
+
+  const passingMinimum =
+    numberOrNull(state.career.passingMinimum) ?? 4;
+
+  const finalMinimum =
+    numberOrNull(state.career.finalMinimum) ?? passingMinimum;
+
+  let status =
+    $('#subject-status').value;
+
+  if (finalGrade !== null) {
+    status =
+      finalGrade >= finalMinimum
+        ? 'approvedFinal'
+        : 'retake';
+  } else if (courseGrade !== null) {
+    if (threshold !== null && courseGrade >= threshold) {
+      status = 'promoted';
+    } else if (courseGrade >= passingMinimum) {
+      status = 'pendingFinal';
+    } else {
+      status = 'retake';
+    }
+  }
+
+  const subject = {
+    id:
+      editingSubjectId ||
+      `s-${crypto.randomUUID()}`,
+    name: $('#subject-name').value.trim(),
+    code: $('#subject-code').value.trim(),
+    teacher: $('#subject-teacher').value.trim(),
+    year: Number($('#subject-year').value) || 1,
+    term: $('#subject-term').value.trim(),
+    courseGrade,
+    finalGrade,
+    status
+  };
+
+  if (editingSubjectId) {
+    Object.assign(
+      subjectById(editingSubjectId),
+      subject
+    );
+  } else {
+    state.subjects.push(subject);
+  }
+
+  await save();
+  closeDialog();
+  renderAll();
+}
+
+async function submitEvent() {
+  state.events.push({
+    id: `e-${crypto.randomUUID()}`,
+    title: $('#event-title').value.trim(),
+    type: $('#event-type').value,
+    subjectId: $('#event-subject').value,
+    date: $('#event-date').value,
+    time: $('#event-time').value,
+    reminder: '14 días antes'
+  });
+
+  await save();
+  closeDialog();
+  renderAll();
+}
+
+async function submitNote() {
+  const folder = $('#note-folder').value.trim();
+  const editor = $('#note-body');
+
+  if (folder && !state.folders.includes(folder)) {
+    state.folders.push(folder);
+  }
+
+  state.notes.unshift({
+    id: `n-${crypto.randomUUID()}`,
+    title: $('#note-title').value.trim(),
+    subjectId: $('#note-subject').value,
+    type: 'text',
+    body: sanitizeRichText(editor.innerHTML),
+    fileName: '',
+    fileData: '',
+    tags: $('#note-tags').value
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    folder,
+    createdAt: new Date().toISOString().slice(0, 10)
+  });
+
+  await save();
+  closeDialog();
+  renderAll();
+}
+
+async function submitMaterial() {
+  const kind = $('#material-kind').value;
+  const file = $('#material-file').files[0];
+  const link = safeExternalUrl($('#material-link').value);
+
+  if (kind === 'file' && !file) {
+    throw new Error('Elegí un archivo para subir.');
+  }
+
+  if (kind === 'link' && !link) {
+    throw new Error('Ingresá un enlace válido que empiece con https:// o http://.');
+  }
+
+  if (file && file.size > 10 * 1024 * 1024) {
+    throw new Error('El archivo supera 10 MB.');
+  }
+
+  const folder = $('#material-folder').value.trim();
+
+  if (folder && !state.folders.includes(folder)) {
+    state.folders.push(folder);
+  }
+
+  const complete = async (fileData = '') => {
+    state.notes.unshift({
+      id: `n-${crypto.randomUUID()}`,
+      title: $('#material-title').value.trim(),
+      subjectId: $('#material-subject').value,
+      type: kind,
+      body: kind === 'link' ? link : '',
+      fileName: file?.name || '',
+      fileData,
+      fileType: file?.type || '',
+      fileSize: file?.size || 0,
+      tags: $('#material-tags').value
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      folder,
+      createdAt: new Date().toISOString().slice(0, 10)
+    });
+
+    await save();
+    closeDialog();
+    renderAll();
+  };
+
+  if (kind === 'link') {
+    await complete();
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => complete(reader.result);
+  reader.readAsDataURL(file);
+}
+
+async function submitStudy() {
+  ensureCareer();
+
+  const values = getCareerFormValues('study');
+  const type = $('#study-type').value;
+
+  if (!values.careerName) {
+    throw new Error(
+      'Completá el nombre de la carrera, curso o estudio.'
+    );
+  }
+
+  const existing = editingStudyId
+    ? state.studyPlans.find(
+        (study) => study.id === editingStudyId
+      )
+    : null;
+
+  const study = {
+    id:
+      editingStudyId ||
+      `study-${crypto.randomUUID()}`,
+    type,
+    title: values.careerName,
+    career: values,
+    subjects: existing?.subjects || [],
+    events: existing?.events || [],
+    notes: existing?.notes || [],
+    folders: existing?.folders || [],
+    projects: existing?.projects || [],
+    schedule: existing?.schedule || []
+  };
+
+  if (existing) {
+    Object.assign(existing, study);
+  } else {
+    state.studyPlans.push(study);
+  }
+
+  if (!state.activeStudyId) {
+    state.activeStudyId = study.id;
+  }
+
+  if (state.activeStudyId === study.id) {
+    state.career = study.career;
+    state.subjects = study.subjects;
+    state.events = study.events;
+    state.notes = study.notes;
+    state.folders = study.folders;
+    state.projects = study.projects;
+    state.schedule = study.schedule;
+  }
+
+  await save();
+  editingStudyId = null;
+  closeDialog();
+  renderAll();
+  navigate('profile');
+}
+
+async function submitProfile() {
+  const career =
+    getCareerFormValues('profile');
+
+  if (
+    !career.universityName ||
+    !career.careerName
+  ) {
+    throw new Error(
+      'Completá la universidad y la carrera.'
+    );
+  }
+
+  if (
+    $('#profile-promotion-enabled').value === 'yes' &&
+    career.promotionThreshold === null
+  ) {
+    throw new Error(
+      'Indicá la nota mínima de promoción.'
+    );
+  }
+
+  const file =
+    $('#profile-photo').files[0];
+
+  if (file && file.size > 2 * 1024 * 1024) {
+    throw new Error(
+      'La foto supera 2 MB.'
+    );
+  }
+
+  const saveProfile = async (avatarData) => {
+    const result = await api('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: $('#profile-name').value.trim(),
+        avatarData
+      })
+    });
+
+    user = result.user;
+
+    state.career = {
+      ...state.career,
+      ...career
+    };
+
+    await save();
+
+    paintIdentity();
+    renderProfile();
+
+    $('#profile-error').textContent =
+      'Perfil guardado correctamente.';
+  };
+
+  if (!file) {
+    await saveProfile(user.avatarData || '');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => saveProfile(reader.result);
+  reader.readAsDataURL(file);
+}
+
+function notificationCandidates() {
+  return state.events
+    .map((event) => ({
+      event,
+      days: daysUntil(event.date)
+    }))
+    .filter(
+      (item) =>
+        item.days >= 0 &&
+        item.days <= 14
+    )
+    .sort(
+      (a, b) => a.days - b.days
+    );
+}
+
+function renderNotifications() {
+  if (!user || !state) {
+    return;
+  }
+
+  const active =
+    notificationCandidates();
+
+  $('#notification-count').textContent =
+    active.length;
+
+  $('#notification-count').classList.toggle(
+    'hidden',
+    active.length === 0
+  );
+
+  $('#notification-list').innerHTML =
+    active.length
+      ? active
+          .slice(0, 6)
+          .map(
+            ({ event, days }) => `
+              <span class="notification-item">
+                <b>${escapeHtml(event.title)}</b>
+                <small>Faltan ${days} días</small>
+              </span>
+            `
+          )
+          .join('')
+      : '<span class="notification-empty muted">No hay avisos próximos.</span>';
+}
+
+function checkNotifications() {
+  if (!user || !state) {
+    return;
+  }
+
+  const storageKey =
+    `mifacu-notifications-${user.id}`;
+
+  const sent = new Set(
+    JSON.parse(
+      localStorage.getItem(storageKey) || '[]'
+    )
+  );
+
+  const today = isoDate(new Date());
+
+  notificationCandidates().forEach(
+    ({ event, days }) => {
+      const key = `${event.id}:${today}`;
+
+      if (sent.has(key)) {
+        return;
+      }
+
+      sent.add(key);
+
+      if (
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        new Notification('MiFacu', {
+          body: `Faltan ${days} días: ${event.title}`
+        });
+      }
+    }
+  );
+
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify([...sent].slice(-200))
+  );
+
+  renderNotifications();
+}
+
+async function enableNotifications() {
+  if (!('Notification' in window)) {
+    return;
+  }
+
+  await Notification.requestPermission();
+  checkNotifications();
+}
+
+document.addEventListener('mousedown', (event) => {
+  if (event.target.closest('[data-editor-command]')) {
+    event.preventDefault();
+  }
+});
+
+document.addEventListener(
+  'click',
+  async (event) => {
+    const authTab =
+      event.target.closest('[data-auth-mode]');
+
+    if (authTab) {
+      showAuth(authTab.dataset.authMode);
+      return;
+    }
+
+    const editorTool = event.target.closest('[data-editor-command]');
+
+    if (editorTool) {
+      event.preventDefault();
+
+      const command = editorTool.dataset.editorCommand;
+      let value = editorTool.dataset.editorValue || null;
+
+      if (command === 'createLink') {
+        value = safeExternalUrl(
+          window.prompt('Pegá la dirección del enlace:') || ''
+        );
+
+        if (!value) {
+          return;
+        }
+      }
+
+      document.execCommand(command, false, value);
+      $('#note-body')?.focus();
+      return;
+    }
+
+    const page =
+      event.target.closest('[data-page]');
+
+    if (page) {
+      event.preventDefault();
+      page.blur();
+
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+
+      navigate(page.dataset.page);
+      return;
+    }
+
+    const day =
+      event.target.closest('[data-calendar-date]');
+
+    if (day) {
+      selectedCalendarDate =
+        day.dataset.calendarDate;
+
+      const date = new Date(
+        `${selectedCalendarDate}T12:00:00`
+      );
+
+      calendarCursor = new Date(
+        date.getFullYear(),
+        date.getMonth(),
+        1
+      );
+
+      renderCalendar();
+      return;
+    }
+
+    const button =
+      event.target.closest('[data-action]');
+
+    if (!button) {
+      return;
+    }
+
+    const action = button.dataset.action;
+
+    if (action === 'change-photo') {
+      $('#profile-photo')?.click();
+      return;
+    }
+
+    try {
+      if (action === 'new-subject') {
+        openSubjectForm();
+      }
+
+      if (action === 'edit-subject') {
+        openSubjectForm(button.dataset.id);
+      }
+
+      if (action === 'new-event') {
+        openEventForm();
+      }
+
+      if (action === 'new-schedule-item') {
+        openScheduleForm();
+      }
+
+      if (action === 'edit-schedule-item') {
+        openScheduleForm(button.dataset.id);
+      }
+
+      if (action === 'delete-schedule-item') {
+        await deleteScheduleItem(button.dataset.id);
+      }
+
+      if (action === 'new-note') {
+        openNoteForm();
+      }
+
+      if (action === 'new-material') {
+        openMaterialForm();
+      }
+
+      if (action === 'new-project') {
+        openProjectForm();
+      }
+
+      if (action === 'edit-project') {
+        openProjectForm(button.dataset.id);
+      }
+
+      if (action === 'delete-project') {
+        await deleteProject(button.dataset.id);
+      }
+
+      if (action === 'new-study') {
+        openStudyForm();
+      }
+
+      if (action === 'edit-study') {
+        openStudyForm(button.dataset.id);
+      }
+
+      if (action === 'activate-study') {
+        await activateStudy(button.dataset.id);
+      }
+
+      if (action === 'delete-study') {
+        await deleteStudy(button.dataset.id);
+      }
+
+      if (action === 'new-status') {
+        openStatusForm();
+      }
+
+      if (action === 'delete-status') {
+        await deleteStatus(button.dataset.id);
+      }
+
+      if (action === 'close-dialog') {
+        closeDialog();
+      }
+
+      if (action === 'logout') {
+        await logout();
+      }
+
+      if (action === 'enable-notifications') {
+        await enableNotifications();
+      }
+
+      if (action === 'previous-month') {
+        calendarCursor = new Date(
+          calendarCursor.getFullYear(),
+          calendarCursor.getMonth() - 1,
+          1
+        );
+
+        renderCalendar();
+      }
+
+      if (action === 'next-month') {
+        calendarCursor = new Date(
+          calendarCursor.getFullYear(),
+          calendarCursor.getMonth() + 1,
+          1
+        );
+
+        renderCalendar();
+      }
+
+      if (action === 'today-month') {
+        const today = new Date();
+
+        calendarCursor = new Date(
+          today.getFullYear(),
+          today.getMonth(),
+          1
+        );
+
+        selectedCalendarDate =
+          isoDate(today);
+
+        renderCalendar();
+      }
+
+      if (action === 'delete-event') {
+        state.events = state.events.filter(
+          (item) =>
+            item.id !== button.dataset.id
+        );
+
+        await save();
+        renderAll();
+      }
+
+      if (action === 'delete-note') {
+        state.notes = state.notes.filter(
+          (item) =>
+            item.id !== button.dataset.id
+        );
+
+        await save();
+        renderAll();
+      }
+
+      if (action === 'reset-colors') {
+        state.settings.statusColors =
+          Object.fromEntries(
+            statusEntries().map(
+              ([key, value]) => [
+                key,
+                value.color
+              ]
+            )
+          );
+
+        await save();
+        renderAll();
+      }
+
+      if (action === 'export') {
+        const blob = new Blob(
+          [
+            JSON.stringify(
+              { user, state },
+              null,
+              2
+            )
+          ],
+          { type: 'application/json' }
+        );
+
+        const link =
+          document.createElement('a');
+
+        link.href =
+          URL.createObjectURL(blob);
+
+        link.download =
+          'mifacu-respaldo.json';
+
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
+    } catch (error) {
+      alert(error.message);
+    }
+  }
+);
+
+document.addEventListener(
+  'submit',
+  async (event) => {
+    event.preventDefault();
+
+    try {
+      if (event.target.id === 'auth-form') {
+        await submitAuth();
+      }
+
+      if (event.target.id === 'subject-form') {
+        await submitSubject();
+      }
+
+      if (event.target.id === 'event-form') {
+        await submitEvent();
+      }
+
+      if (event.target.id === 'schedule-form') {
+        await submitScheduleItem();
+      }
+
+      if (event.target.id === 'note-form') {
+        await submitNote();
+      }
+
+      if (event.target.id === 'material-form') {
+        await submitMaterial();
+      }
+
+      if (event.target.id === 'project-form') {
+        await submitProject();
+      }
+
+      if (event.target.id === 'study-form') {
+        await submitStudy();
+      }
+
+      if (event.target.id === 'status-form') {
+        await submitStatus();
+      }
+
+      if (event.target.id === 'profile-form') {
+        await submitProfile();
+      }
+    } catch (error) {
+      if (event.target.id === 'auth-form') {
+        $('#auth-error').textContent =
+          error.message;
+      } else if (
+        event.target.id === 'profile-form'
+      ) {
+        $('#profile-error').textContent =
+          error.message;
+      } else {
+        alert(error.message);
+      }
+    }
+  }
+);
+
+document.addEventListener(
+  'input',
+  (event) => {
+    if (
+      event.target.matches(
+        '#subject-search, #note-search, #project-search'
+      )
+    ) {
+      renderAll();
+    }
+  }
+);
+
+document.addEventListener(
+  'change',
+  async (event) => {
+    const id = event.target.id || '';
+
+    if (
+      [
+        'subject-filter',
+        'event-filter',
+        'note-filter'
+      ].includes(id)
+    ) {
+      renderAll();
+    }
+
+    if (id === 'material-kind') {
+      const isFile = event.target.value === 'file';
+      $('#material-file-field')?.classList.toggle('hidden', !isFile);
+      $('#material-link-field')?.classList.toggle('hidden', isFile);
+    }
+
+    const catalogPrefix = id.startsWith('study-')
+      ? 'study'
+      : 'profile';
+
+    if (
+      [
+        `${catalogPrefix}-university`,
+        `${catalogPrefix}-faculty`,
+        `${catalogPrefix}-career`,
+        `${catalogPrefix}-promotion-enabled`
+      ].includes(id)
+    ) {
+      if (
+        id === `${catalogPrefix}-promotion-enabled`
+      ) {
+        const threshold =
+          $(`#${catalogPrefix}-promotion-threshold`);
+
+        const enabled =
+          event.target.value === 'yes';
+
+        threshold.disabled = !enabled;
+
+        if (!enabled) {
+          threshold.value = '';
+        }
+      }
+
+      updateCatalogFields(catalogPrefix);
+    }
+
+    if (id === 'profile-photo') {
+      const file =
+        event.target.files?.[0];
+
+      if (!file) {
+        return;
+      }
+
+      if (file.size > 2 * 1024 * 1024) {
+        alert('La foto supera 2 MB.');
+        event.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+
+      reader.onload = () => {
+        setProfileAvatar({
+          name: user.name,
+          avatarData: reader.result
+        });
+      };
+
+      reader.readAsDataURL(file);
+    }
+
+    if (
+      event.target.matches(
+        '[data-career-status-label], [data-career-status-color]'
+      )
+    ) {
+      ensureCareer();
+
+      const status = state.career.statuses.find(
+        (item) =>
+          item.id ===
+          (
+            event.target.dataset.careerStatusLabel ||
+            event.target.dataset.careerStatusColor
+          )
+      );
+
+      if (status) {
+        if (event.target.dataset.careerStatusLabel) {
+          status.label =
+            event.target.value.trim() || status.label;
+        }
+
+        if (event.target.dataset.careerStatusColor) {
+          status.color = event.target.value;
+        }
+
+        await save();
+        renderAll();
+        navigate('profile', { updateUrl: false });
+      }
+    }
+
+    if (
+      event.target.matches('[data-status-color]')
+    ) {
+      const careerStatus = state.career.statuses.find(
+        (item) =>
+          item.id === event.target.dataset.statusColor
+      );
+
+      if (careerStatus) {
+        careerStatus.color = event.target.value;
+      }
+
+      state.settings.statusColors[
+        event.target.dataset.statusColor
+      ] = event.target.value;
+
+      await save();
+      renderAll();
+    }
+  }
+);
+
+async function boot() {
+  try {
+    const auth = await api(
+      '/api/auth/status'
+    );
+
+    if (!auth.authenticated) {
+      showAuth(
+        auth.setupRequired
+          ? 'register'
+          : 'login'
+      );
+
+      return;
+    }
+
+    user = auth.user;
+    state = await api('/api/state');
+
+    ensureCareer();
+    showApp();
+    ensureSchedulePage();
+    navigate(pageFromLocation(), {
+      updateUrl: false
+    });
+    renderAll();
+    checkNotifications();
+
+    clearInterval(notificationTimer);
+    notificationTimer =
+      setInterval(checkNotifications, 60000);
+
+    $('#server-status').textContent =
+      '● conectado al backend';
+  } catch (error) {
+    $('#auth-error').textContent =
+      'No se pudo conectar al backend. Ejecutá npm run dev.';
+
+    showAuth('login');
+  }
+}
+
+boot();

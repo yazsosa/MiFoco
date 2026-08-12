@@ -1,0 +1,36 @@
+# MiFacu — frontend + backend
+
+Primera base full-stack de la aplicación académica.
+
+## Ejecutar
+
+Requiere Node.js 20 o superior. Desde esta carpeta:
+
+```bash
+npm run dev
+```
+
+Luego abrir `http://localhost:3030`.
+
+## Estructura
+
+- `frontend/`: interfaz responsive en HTML, CSS y JavaScript modular.
+- `backend/server.mjs`: API HTTP y servidor de archivos estáticos.
+- `backend/data/users.json`: cuentas, contraseñas protegidas y perfiles.
+- `backend/data/states.json`: estado privado por usuario.
+- `backend/data/state.json`: datos iniciales heredados de la maqueta anterior.
+
+## API disponible
+
+- `GET /api/health`
+- `GET /api/auth/status`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/me`
+- `PUT /api/profile`
+- `GET /api/state`
+- `PUT /api/state`
+- `POST /api/reset`
+
+La API ya protege el estado y el perfil con sesión. La interfaz usa una estética blanco/gris, menú superior con submenús, perfil con foto, calendario mensual con navegación entre meses y avisos desde 14 días antes hasta el día del evento. Los avisos del navegador se revisan al abrir MiFacu y cada minuto mientras la aplicación está abierta; las notificaciones con la aplicación cerrada requieren integrar Web Push y un servicio de entrega en la siguiente etapa.

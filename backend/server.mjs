@@ -1,0 +1,886 @@
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual
+} from 'node:crypto';
+import {
+  mkdir,
+  readFile,
+  rename,
+  writeFile
+} from 'node:fs/promises';
+
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(SERVER_DIR, '..');
+
+const FRONTEND_DIR = path.join(ROOT, 'frontend');
+const DATA_DIR = path.join(SERVER_DIR, 'data');
+
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const STATES_FILE = path.join(DATA_DIR, 'states.json');
+const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
+
+const PORT = Number(process.env.PORT || 3030);
+const MAX_BODY_BYTES = 18 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+const STATUS_COLORS = {
+  pending: '#d9d9d9',
+  current: '#b8b8b8',
+  pendingFinal: '#929292',
+  promoted: '#6f6f6f',
+  approvedFinal: '#4a4a4a',
+  retake: '#242424'
+};
+
+const initialState = {
+  version: 1,
+  updatedAt: new Date().toISOString(),
+
+  career: {
+    name: '',
+    institution: '',
+    periodLabel: 'Período',
+    periodType: 'personalizado',
+    promotionThreshold: null,
+    passingMinimum: 4,
+    finalMinimum: 4
+  },
+
+  settings: {
+    statusColors: STATUS_COLORS
+  },
+
+  activeStudyId: 'study-primary',
+  studyPlans: [
+    {
+      id: 'study-primary',
+      type: 'career',
+      title: '',
+      career: {
+        name: '',
+        institution: '',
+        periodLabel: 'Período',
+        periodType: 'personalizado',
+        promotionThreshold: null,
+        passingMinimum: 4,
+        finalMinimum: 4
+      },
+      subjects: [],
+      events: [],
+      notes: [],
+      folders: [],
+      projects: [],
+      schedule: []
+    }
+  ],
+
+  subjects: [],
+  events: [],
+  notes: [],
+  folders: [],
+  projects: [],
+  schedule: []
+};
+
+let users = [];
+let userStates = {};
+
+const sessions = new Map();
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function writeJson(file, value) {
+  return writeFile(
+    `${file}.tmp`,
+    JSON.stringify(value, null, 2),
+    'utf8'
+  ).then(() => rename(`${file}.tmp`, file));
+}
+
+async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+async function loadStores() {
+  await mkdir(DATA_DIR, { recursive: true });
+
+  const auth = await readJson(USERS_FILE, {
+    version: 1,
+    users: []
+  });
+
+  users = Array.isArray(auth?.users)
+    ? auth.users
+    : [];
+
+  const savedStates = await readJson(STATES_FILE, {});
+
+  userStates =
+    savedStates &&
+    typeof savedStates === 'object' &&
+    !Array.isArray(savedStates)
+      ? savedStates
+      : {};
+
+  if (!Object.keys(userStates).length) {
+    const legacy = await readJson(LEGACY_STATE_FILE, null);
+
+    if (legacy?.subjects) {
+      userStates.__legacy__ = legacy;
+    }
+  }
+}
+
+function saveUsers() {
+  return writeJson(USERS_FILE, {
+    version: 1,
+    users
+  });
+}
+
+function saveStates() {
+  return writeJson(STATES_FILE, userStates);
+}
+
+function normalizeState(value) {
+  const source =
+    value && typeof value === 'object'
+      ? value
+      : {};
+
+  const base = {
+    ...clone(source),
+
+    version: 1,
+
+    updatedAt:
+      source.updatedAt ||
+      new Date().toISOString(),
+
+    career: {
+      name: '',
+      institution: '',
+      periodLabel: 'Período',
+      periodType: 'personalizado',
+      promotionThreshold: null,
+      passingMinimum: 4,
+      finalMinimum: 4,
+
+      ...(source.career &&
+      typeof source.career === 'object'
+        ? source.career
+        : {})
+    },
+
+    settings: {
+      statusColors: STATUS_COLORS,
+
+      ...(source.settings &&
+      typeof source.settings === 'object'
+        ? source.settings
+        : {})
+    },
+
+    subjects: Array.isArray(source.subjects)
+      ? source.subjects
+      : [],
+
+    events: Array.isArray(source.events)
+      ? source.events
+      : [],
+
+    notes: Array.isArray(source.notes)
+      ? source.notes
+      : [],
+
+    folders: Array.isArray(source.folders)
+      ? source.folders
+      : [],
+
+    projects: Array.isArray(source.projects)
+      ? source.projects
+      : [],
+
+    schedule: Array.isArray(source.schedule)
+      ? source.schedule
+      : []
+  };
+
+  const legacyCareer = base.career || {};
+  const legacyStudy = {
+    id: 'study-primary',
+    type: 'career',
+    title:
+      legacyCareer.name ||
+      legacyCareer.careerName ||
+      '',
+    career: legacyCareer,
+    subjects: base.subjects,
+    events: base.events,
+    notes: base.notes,
+    folders: base.folders,
+    projects: base.projects,
+    schedule: base.schedule
+  };
+
+  const activeStudyIdHint = source.activeStudyId ||
+    source.studyPlans?.[0]?.id ||
+    'study-primary';
+
+  const studyPlans = Array.isArray(source.studyPlans) && source.studyPlans.length
+    ? source.studyPlans.map((study, index) => ({
+        id: study?.id || `study-${index + 1}`,
+        type: study?.type || 'career',
+        title: study?.title || study?.career?.name || '',
+        career: {
+          ...legacyCareer,
+          ...(study?.career && typeof study.career === 'object'
+            ? study.career
+            : {})
+        },
+        subjects: Array.isArray(study?.subjects)
+          ? study.subjects
+          : [],
+        events: Array.isArray(study?.events)
+          ? study.events
+          : [],
+        notes: Array.isArray(study?.notes)
+          ? study.notes
+          : [],
+        folders: Array.isArray(study?.folders)
+          ? study.folders
+          : [],
+        projects: Array.isArray(study?.projects)
+          ? study.projects
+          : [],
+        schedule: Array.isArray(study?.schedule)
+          ? study.schedule
+          : study?.id === activeStudyIdHint
+          ? base.schedule
+          : []
+      }))
+    : [legacyStudy];
+
+  const activeStudyId = studyPlans.some(
+    (study) => study.id === source.activeStudyId
+  )
+    ? source.activeStudyId
+    : studyPlans[0].id;
+
+  const activeStudy = studyPlans.find(
+    (study) => study.id === activeStudyId
+  ) || studyPlans[0];
+
+  return {
+    ...base,
+    activeStudyId,
+    studyPlans,
+    // Legacy fields stay synchronized so older frontend code keeps working.
+    career: activeStudy.career,
+    subjects: activeStudy.subjects,
+    events: activeStudy.events,
+    notes: activeStudy.notes,
+    folders: activeStudy.folders,
+    projects: activeStudy.projects,
+    schedule: activeStudy.schedule
+  };
+}
+
+function stateFor(userId) {
+  const current =
+    userStates[userId] ||
+    (
+      userStates.__legacy__
+        ? clone(userStates.__legacy__)
+        : clone(initialState)
+    );
+
+  userStates[userId] = normalizeState(current);
+
+  if (userStates.__legacy__) {
+    delete userStates.__legacy__;
+  }
+
+  return userStates[userId];
+}
+
+function safeUser(user) {
+  return user
+    ? {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        avatarData: user.avatarData || '',
+        createdAt: user.createdAt
+      }
+    : null;
+}
+
+function hashPassword(
+  password,
+  salt = randomBytes(16).toString('hex')
+) {
+  return `${salt}:${scryptSync(
+    password,
+    salt,
+    64
+  ).toString('hex')}`;
+}
+
+function verifyPassword(password, stored) {
+  try {
+    const [salt, hash] = stored.split(':');
+
+    const actual = scryptSync(
+      password,
+      salt,
+      64
+    );
+
+    return timingSafeEqual(
+      actual,
+      Buffer.from(hash, 'hex')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function cookieValue(req, name) {
+  const cookie = req.headers.cookie || '';
+
+  return cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+
+function currentUser(req) {
+  const session = sessions.get(
+    cookieValue(req, 'mifacu_sid')
+  );
+
+  return users.find(
+    (user) => user.id === session?.userId
+  ) || null;
+}
+
+function sessionCookie(
+  value,
+  maxAge = 60 * 60 * 24 * 30
+) {
+  return [
+    `mifacu_sid=${value}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAge}`
+  ].join('; ');
+}
+
+function sendJson(
+  res,
+  status,
+  body,
+  headers = {}
+) {
+  const payload = JSON.stringify(body);
+
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...headers
+  });
+
+  res.end(payload);
+}
+
+function sendText(
+  res,
+  status,
+  body,
+  contentType = 'text/plain; charset=utf-8'
+) {
+  res.writeHead(status, {
+    'content-type': contentType,
+    'cache-control': 'no-store'
+  });
+
+  res.end(body);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+
+  for await (const chunk of req) {
+    size += chunk.length;
+
+    if (size > MAX_BODY_BYTES) {
+      throw Object.assign(
+        new Error('Payload demasiado grande'),
+        { statusCode: 413 }
+      );
+    }
+
+    chunks.push(chunk);
+  }
+
+  return chunks.length
+    ? JSON.parse(
+        Buffer.concat(chunks).toString('utf8')
+      )
+    : {};
+}
+
+function validState(value) {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    Array.isArray(value.subjects) &&
+    Array.isArray(value.events) &&
+    Array.isArray(value.notes) &&
+    Array.isArray(value.studyPlans) &&
+    (
+      !value.settings ||
+      typeof value.settings === 'object'
+    ) &&
+    (
+      !value.career ||
+      typeof value.career === 'object'
+    )
+  );
+}
+
+function safeFrontendPath(urlPath) {
+  const requested =
+    urlPath === '/'
+      ? 'index.html'
+      : decodeURIComponent(urlPath.slice(1));
+
+  const resolved = path.resolve(
+    FRONTEND_DIR,
+    requested
+  );
+
+  return (
+    resolved === FRONTEND_DIR ||
+    resolved.startsWith(`${FRONTEND_DIR}${path.sep}`)
+  )
+    ? resolved
+    : null;
+}
+
+async function serveStatic(res, pathname) {
+  const filePath = safeFrontendPath(pathname);
+
+  if (!filePath) {
+    return sendText(res, 403, 'Forbidden');
+  }
+
+  try {
+    const data = await readFile(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+
+    const types = {
+      '.html': 'text/html; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.svg': 'image/svg+xml'
+    };
+
+    res.writeHead(200, {
+      'content-type':
+        types[ext] ||
+        'application/octet-stream',
+      'cache-control': 'no-cache'
+    });
+
+    res.end(data);
+  } catch (error) {
+    return sendText(
+      res,
+      error.code === 'ENOENT' ? 404 : 500,
+      error.code === 'ENOENT'
+        ? 'Not found'
+        : 'Could not read file'
+    );
+  }
+}
+
+function requireUser(req, res) {
+  const user = currentUser(req);
+
+  if (!user) {
+    sendJson(res, 401, {
+      error: 'Necesitás iniciar sesión.'
+    });
+
+    return null;
+  }
+
+  return user;
+}
+
+const server = http.createServer(
+  async (req, res) => {
+    try {
+      const url = new URL(
+        req.url,
+        `http://${req.headers.host || 'localhost'}`
+      );
+
+      if (req.method === 'OPTIONS') {
+        return sendJson(res, 204, {});
+      }
+
+      if (
+        url.pathname === '/api/health' &&
+        req.method === 'GET'
+      ) {
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'mifacu-api'
+        });
+      }
+
+      if (
+        url.pathname === '/api/auth/status' &&
+        req.method === 'GET'
+      ) {
+        const user = currentUser(req);
+
+        return sendJson(res, 200, {
+          authenticated: Boolean(user),
+          setupRequired: users.length === 0,
+          user: safeUser(user)
+        });
+      }
+
+      if (
+        url.pathname === '/api/auth/register' &&
+        req.method === 'POST'
+      ) {
+        const body = await readBody(req);
+
+        const email = String(
+          body.email || ''
+        ).trim().toLowerCase();
+
+        const password = String(
+          body.password || ''
+        );
+
+        const name = String(
+          body.name || ''
+        ).trim();
+
+        if (
+          !email ||
+          !email.includes('@') ||
+          password.length < 8 ||
+          !name
+        ) {
+          return sendJson(res, 400, {
+            error:
+              'Completá nombre, email y una contraseña de al menos 8 caracteres.'
+          });
+        }
+
+        if (
+          users.some(
+            (user) => user.email === email
+          )
+        ) {
+          return sendJson(res, 409, {
+            error:
+              'Ese email ya está registrado.'
+          });
+        }
+
+        const user = {
+          id: randomUUID(),
+          email,
+          name,
+          passwordHash: hashPassword(password),
+          avatarData: '',
+          createdAt: new Date().toISOString()
+        };
+
+        users.push(user);
+
+        stateFor(user.id);
+
+        delete userStates.__legacy__;
+
+        await Promise.all([
+          saveUsers(),
+          saveStates()
+        ]);
+
+        const sid = randomBytes(32).toString('hex');
+
+        sessions.set(sid, {
+          userId: user.id
+        });
+
+        return sendJson(
+          res,
+          201,
+          {
+            user: safeUser(user)
+          },
+          {
+            'set-cookie': sessionCookie(sid)
+          }
+        );
+      }
+
+      if (
+        url.pathname === '/api/auth/login' &&
+        req.method === 'POST'
+      ) {
+        const body = await readBody(req);
+
+        const user = users.find(
+          (candidate) =>
+            candidate.email === String(
+              body.email || ''
+            ).trim().toLowerCase()
+        );
+
+        if (
+          !user ||
+          !verifyPassword(
+            String(body.password || ''),
+            user.passwordHash
+          )
+        ) {
+          return sendJson(res, 401, {
+            error:
+              'Email o contraseña incorrectos.'
+          });
+        }
+
+        const sid = randomBytes(32).toString('hex');
+
+        sessions.set(sid, {
+          userId: user.id
+        });
+
+        return sendJson(
+          res,
+          200,
+          {
+            user: safeUser(user)
+          },
+          {
+            'set-cookie': sessionCookie(sid)
+          }
+        );
+      }
+
+      if (
+        url.pathname === '/api/auth/logout' &&
+        req.method === 'POST'
+      ) {
+        sessions.delete(
+          cookieValue(req, 'mifacu_sid')
+        );
+
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          {
+            'set-cookie': sessionCookie('', 0)
+          }
+        );
+      }
+
+      if (
+        url.pathname === '/api/me' &&
+        req.method === 'GET'
+      ) {
+        const user = requireUser(req, res);
+
+        return user
+          ? sendJson(res, 200, {
+              user: safeUser(user)
+            })
+          : undefined;
+      }
+
+      if (
+        url.pathname === '/api/profile' &&
+        req.method === 'PUT'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const body = await readBody(req);
+
+        const name = String(
+          body.name || ''
+        ).trim();
+
+        const avatarData = String(
+          body.avatarData || ''
+        );
+
+        if (!name) {
+          return sendJson(res, 400, {
+            error:
+              'El nombre no puede estar vacío.'
+          });
+        }
+
+        if (
+          Buffer.byteLength(
+            avatarData,
+            'utf8'
+          ) > MAX_AVATAR_BYTES * 1.4
+        ) {
+          return sendJson(res, 413, {
+            error:
+              'La foto supera el tamaño permitido.'
+          });
+        }
+
+        user.name = name;
+        user.avatarData = avatarData;
+
+        await saveUsers();
+
+        return sendJson(res, 200, {
+          user: safeUser(user)
+        });
+      }
+
+      if (
+        url.pathname === '/api/state' &&
+        req.method === 'GET'
+      ) {
+        const user = requireUser(req, res);
+
+        return user
+          ? sendJson(
+              res,
+              200,
+              clone(stateFor(user.id))
+            )
+          : undefined;
+      }
+
+      if (
+        url.pathname === '/api/state' &&
+        req.method === 'PUT'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const candidate = await readBody(req);
+
+        if (!validState(candidate)) {
+          return sendJson(res, 400, {
+            error:
+              'La estructura de datos no es válida.'
+          });
+        }
+
+        userStates[user.id] = normalizeState({
+          ...stateFor(user.id),
+          ...candidate,
+          updatedAt: new Date().toISOString()
+        });
+
+        await saveStates();
+
+        return sendJson(
+          res,
+          200,
+          clone(userStates[user.id])
+        );
+      }
+
+      if (
+        url.pathname === '/api/reset' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        userStates[user.id] =
+          clone(initialState);
+
+        await saveStates();
+
+        return sendJson(
+          res,
+          200,
+          clone(userStates[user.id])
+        );
+      }
+
+      if (
+        url.pathname === '/api/share' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        return sendJson(res, 501, {
+          error:
+            'Los enlaces públicos se habilitarán con permisos de usuario.'
+        });
+      }
+
+      if (url.pathname.startsWith('/api/')) {
+        return sendJson(res, 404, {
+          error: 'Endpoint no encontrado.'
+        });
+      }
+
+      return serveStatic(
+        res,
+        url.pathname
+      );
+    } catch (error) {
+      console.error(error);
+
+      return sendJson(
+        res,
+        error.statusCode || 500,
+        {
+          error:
+            error.message ||
+            'Error interno del servidor.'
+        }
+      );
+    }
+  }
+);
+
+await loadStores();
+
+server.listen(PORT, () => {
+  console.log(
+    `MiFacu listo en http://localhost:${PORT}`
+  );
+});
