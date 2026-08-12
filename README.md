@@ -45,4 +45,4 @@ La API ya protege el estado y el perfil con sesión. La interfaz usa una estéti
 
 ### Recuperación de contraseña
 
-Ejecutá `backend/supabase-password-resets.sql` en el SQL Editor de Supabase. En Render configurá `APP_URL`, `RESEND_API_KEY` y `RESEND_FROM_EMAIL` como variables privadas. Sin Resend, el entorno local muestra el enlace de recuperación para probarlo; en producción nunca se muestra ese enlace.
+Ejecutá `backend/supabase-password-resets.sql` en el SQL Editor de Supabase. En Render configurá `APP_URL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` y `BREVO_FROM_NAME` como variables privadas. Sin Brevo, el entorno local muestra el enlace de recuperación para probarlo; en producción nunca se muestra ese enlace.

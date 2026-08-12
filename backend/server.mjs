@@ -51,8 +51,9 @@ const SESSION_SECRET = String(
 );
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const APP_URL = String(process.env.APP_URL || '').replace(/\/$/, '');
-const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '');
-const RESEND_FROM_EMAIL = String(process.env.RESEND_FROM_EMAIL || '');
+const BREVO_API_KEY = String(process.env.BREVO_API_KEY || '');
+const BREVO_FROM_EMAIL = String(process.env.BREVO_FROM_EMAIL || '');
+const BREVO_FROM_NAME = String(process.env.BREVO_FROM_NAME || 'MiFacu');
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
 const SESSION_COOKIE_SECURE = IS_PRODUCTION;
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
@@ -419,22 +420,25 @@ function cleanPasswordResets() {
 async function sendPasswordResetEmail({ email, token, baseUrl }) {
   const resetUrl = `${baseUrl || APP_URL || 'http://localhost:3030'}/#reset-password=${encodeURIComponent(token)}`;
 
-  if (!RESEND_API_KEY || !RESEND_FROM_EMAIL) {
+  if (!BREVO_API_KEY || !BREVO_FROM_EMAIL) {
     console.log(`Recuperación local para ${email}: ${resetUrl}`);
     return { delivered: false, resetUrl };
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${RESEND_API_KEY}`,
+      'api-key': BREVO_API_KEY,
       'content-type': 'application/json'
     },
     body: JSON.stringify({
-      from: RESEND_FROM_EMAIL,
-      to: [email],
+      sender: {
+        name: BREVO_FROM_NAME,
+        email: BREVO_FROM_EMAIL
+      },
+      to: [{ email }],
       subject: 'Recuperá tu contraseña de MiFacu',
-      text: `Usá este enlace para crear una contraseña nueva. Vence en 30 minutos:\n\n${resetUrl}`
+      textContent: `Usá este enlace para crear una contraseña nueva. Vence en 30 minutos:\n\n${resetUrl}`
     })
   });
 
