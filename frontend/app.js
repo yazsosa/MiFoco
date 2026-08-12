@@ -40,6 +40,14 @@ const GRAYS = [
 
 const OTHER = '__other__';
 
+const PARTIAL_TYPES = [
+  ['partial1', 'Parcial 1'],
+  ['partial2', 'Parcial 2'],
+  ['partial3', 'Parcial 3'],
+  ['recovery', 'Recuperatorio'],
+  ['other', 'Otra evaluación']
+];
+
 const ACADEMIC_CATALOG = [
   {
     id: 'uba',
@@ -1697,7 +1705,7 @@ function ensurePartialsPage() {
           <div>
             <p class="eyebrow">Evaluaciones</p>
             <h2>Parciales</h2>
-            <p class="lead">Cargá las notas que vas obteniendo en cada evaluación.</p>
+            <p class="lead">Cargá cada parcial por separado. Las notas más altas aparecen primero y la nota final de la cursada se guarda en la materia.</p>
           </div>
           <button class="button primary" data-action="new-partial">+ Agregar parcial</button>
         </div>
@@ -1725,9 +1733,18 @@ function renderPartials() {
   if (!list || !state) return;
 
   const partials = Array.isArray(state.partials)
-    ? [...state.partials].sort((a, b) =>
-        String(b.date || '').localeCompare(String(a.date || ''))
-      )
+    ? [...state.partials].sort((a, b) => {
+        const gradeA = numberOrNull(a.grade);
+        const gradeB = numberOrNull(b.grade);
+
+        if (gradeA !== null || gradeB !== null) {
+          if (gradeA === null) return 1;
+          if (gradeB === null) return -1;
+          if (gradeA !== gradeB) return gradeB - gradeA;
+        }
+
+        return String(b.date || '').localeCompare(String(a.date || ''));
+      })
     : [];
 
   list.innerHTML = partials.length
@@ -1755,11 +1772,27 @@ function renderPartials() {
     : '<div class="empty">Todavía no hay parciales cargados.</div>';
 }
 
+function partialTypeValue(partial = {}) {
+  if (PARTIAL_TYPES.some(([value]) => value === partial.type)) {
+    return partial.type;
+  }
+
+  const title = String(partial.title || '').toLowerCase();
+
+  if (title.includes('recuper')) return 'recovery';
+  if (title.includes('tercer') || title.includes('3')) return 'partial3';
+  if (title.includes('segund') || title.includes('2')) return 'partial2';
+  if (title.includes('primer') || title.includes('1')) return 'partial1';
+
+  return 'other';
+}
+
 function openPartialForm(id = null) {
   const partial = id
     ? state.partials.find((item) => item.id === id)
     : {
-        title: 'Parcial',
+        title: 'Parcial 1',
+        type: 'partial1',
         subjectId: '',
         date: '',
         attempt: 'Primer parcial',
@@ -1770,12 +1803,20 @@ function openPartialForm(id = null) {
   if (!partial) return;
 
   openDialog(
-    id ? 'Editar parcial' : 'Agregar parcial',
+    id ? 'Editar evaluación' : 'Agregar evaluación',
     `
       <form id="partial-form">
         <div class="field">
-          <label for="partial-title">Nombre de la evaluación</label>
-          <input class="input" id="partial-title" required value="${escapeHtml(partial.title || '')}" placeholder="Por ejemplo: Parcial 1">
+          <label for="partial-type">Tipo de evaluación</label>
+          <select class="select" id="partial-type">
+            ${PARTIAL_TYPES.map(([value, label]) => `
+              <option value="${value}" ${partialTypeValue(partial) === value ? 'selected' : ''}>${label}</option>
+            `).join('')}
+          </select>
+        </div>
+        <div class="field ${partialTypeValue(partial) === 'other' ? '' : 'hidden'}" id="partial-custom-title-field">
+          <label for="partial-title">Título personalizado</label>
+          <input class="input" id="partial-title" value="${escapeHtml(partial.title || '')}" placeholder="Por ejemplo: Trabajo práctico evaluativo">
         </div>
         <div class="field">
           <label for="partial-subject">Materia</label>
@@ -1824,9 +1865,18 @@ async function submitPartial() {
   }
 
   const id = $('#partial-form').dataset.id;
+  const type = $('#partial-type').value;
+  const defaultTitle = PARTIAL_TYPES.find(([value]) => value === type)?.[1] || 'Evaluación';
+  const customTitle = $('#partial-title').value.trim();
+
+  if (type === 'other' && !customTitle) {
+    throw new Error('Escribí un título para la evaluación.');
+  }
+
   const partial = {
     id: id || `partial-${crypto.randomUUID()}`,
-    title: $('#partial-title').value.trim(),
+    type,
+    title: type === 'other' ? customTitle : defaultTitle,
     subjectId: $('#partial-subject').value,
     date: $('#partial-date').value,
     attempt: $('#partial-attempt').value.trim(),
@@ -3752,8 +3802,12 @@ function openSubjectForm(id = null) {
 
           <div class="field">
             <label for="course-grade">
-              Nota de cursada
+              Nota final de cursada
             </label>
+
+            <small class="field-help">
+              Se carga por separado de los parciales y define el estado de la materia.
+            </small>
 
             <input
               class="input"
@@ -4949,6 +5003,13 @@ document.addEventListener(
       const isFile = event.target.value === 'file';
       $('#material-file-field')?.classList.toggle('hidden', !isFile);
       $('#material-link-field')?.classList.toggle('hidden', isFile);
+    }
+
+    if (id === 'partial-type') {
+      $('#partial-custom-title-field')?.classList.toggle(
+        'hidden',
+        event.target.value !== 'other'
+      );
     }
 
     const catalogPrefix = id.startsWith('study-')
