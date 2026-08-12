@@ -2844,7 +2844,8 @@ function renderNotes() {
         <div class="note-meta">
           ${note.folder ? `<span class="note-path">${escapeHtml(subjectName(note.subjectId))} &gt; ${escapeHtml(note.folder)}</span>` : escapeHtml(subjectName(note.subjectId))}
           ${(note.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
-          <button class="text-button" data-action="edit-note" data-id="${note.id}">Editar</button>
+          <button class="text-button" data-action="edit-note" data-id="${note.id}">Editar información</button>
+          ${note.type !== 'link' ? `<button class="text-button" data-action="edit-content" data-id="${note.id}">Editar contenido</button>` : ''}
           ${note.type === 'file' && note.fileData ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Descargar archivo</button>` : ''}
           <button class="text-button" data-action="delete-note" data-id="${note.id}">Eliminar</button>
         </div>
@@ -2960,6 +2961,28 @@ function downloadNoteFile(id) {
   document.body.append(link);
   link.click();
   link.remove();
+}
+
+async function deleteNote(id) {
+  const note = state.notes.find((item) => item.id === id);
+
+  if (!note) return;
+
+  if (!window.confirm(`¿Querés eliminar «${note.title || 'este material'}»?`)) {
+    return;
+  }
+
+  const previousNotes = state.notes;
+  state.notes = state.notes.filter((item) => item.id !== id);
+
+  try {
+    await save();
+    renderAll();
+  } catch (error) {
+    state.notes = previousNotes;
+    renderAll();
+    throw error;
+  }
 }
 
 function ensureNotesActions() {
@@ -4624,7 +4647,7 @@ function openMaterialForm(noteId = null) {
           <small>${existing ? 'Elegí otro archivo si querés reemplazar el actual.' : 'PDF, imágenes y documentos. Máximo 10 MB.'}</small>
         </div>
 
-        <div class="field ${isFile ? '' : 'hidden'}" id="material-content-field" data-editable-text="${editableText ? 'true' : 'false'}" data-word-editor="${wordMaterial ? 'true' : 'false'}">
+        <div class="field ${existing ? 'hidden' : (isFile ? '' : 'hidden')}" id="material-content-field" data-editable-text="${editableText ? 'true' : 'false'}" data-word-editor="${wordMaterial ? 'true' : 'false'}">
           <label for="material-content">Contenido editable</label>
           <textarea class="input material-content-editor" id="material-content" rows="12" placeholder="Escribí el contenido del archivo">${escapeHtml(editableTextContent)}</textarea>
           <small>${wordMaterial ? 'Podés editar el contenido del Word y guardarlo nuevamente como .docx.' : editableText ? 'Podés editar el texto y guardar los cambios.' : 'Podés escribir o pegar acá el contenido que quieras conservar junto al archivo. Para reemplazar el PDF original, subí una nueva versión.'}</small>
@@ -4672,6 +4695,67 @@ function openMaterialForm(noteId = null) {
         .catch(() => {});
     }
   }
+}
+
+function openMaterialContentForm(noteId) {
+  const existing = state.notes.find((note) => note.id === noteId);
+
+  if (!existing || existing.type === 'link') return;
+
+  const wordMaterial = isEditableWordMaterial(existing);
+  const editableText = isEditableTextMaterial(existing);
+
+  openDialog(
+    'Editar contenido',
+    `
+      <form id="material-content-form">
+        <div class="content-editor-intro">
+          <strong>${escapeHtml(existing.title || 'Material')}</strong>
+          <small>${wordMaterial ? 'Se guardará nuevamente como archivo .docx.' : editableText ? 'Podés modificar el texto y guardarlo.' : 'El contenido se guarda como texto asociado al archivo.'}</small>
+        </div>
+        <div class="field full">
+          <label for="material-content-only">Contenido</label>
+          <textarea class="input material-content-editor" id="material-content-only" rows="18">${escapeHtml(existing.body || (editableText ? decodeTextDataUrl(existing.fileData) : ''))}</textarea>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">Cancelar</button>
+          <button class="button primary">Guardar contenido</button>
+        </div>
+      </form>
+    `
+  );
+
+  if (wordMaterial && existing.fileData) {
+    readWordContent(existing.fileData)
+      .then((text) => {
+        const content = $('#material-content-only');
+        if (content && !content.value.trim()) content.value = text;
+      })
+      .catch(() => {});
+  }
+}
+
+async function submitMaterialContent() {
+  const existing = state.notes.find((note) => note.id === editingNoteId);
+  const content = $('#material-content-only')?.value ?? '';
+
+  if (!existing) return;
+
+  if (isEditableWordMaterial(existing)) {
+    existing.fileData = await writeWordContent(content);
+    existing.fileType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    existing.fileSize = Math.round(existing.fileData.length * 0.75);
+  } else if (isEditableTextMaterial(existing)) {
+    existing.fileData = textDataUrl(content, existing.fileType || 'text/plain');
+    existing.fileSize = new Blob([content]).size;
+  }
+
+  existing.body = content;
+  existing.updatedAt = new Date().toISOString();
+  await save();
+  editingNoteId = null;
+  closeDialog();
+  renderAll();
 }
 
 async function submitSubject() {
@@ -4801,10 +4885,12 @@ async function submitMaterial() {
     : null;
   const materialContent = $('#material-content')?.value;
   const editingTextContent =
+    !existing &&
     kind === 'file' &&
     $('#material-content-field')?.dataset.editableText === 'true' &&
     materialContent !== undefined;
   const wordEditor =
+    !existing &&
     kind === 'file' &&
     $('#material-content-field')?.dataset.wordEditor === 'true';
 
@@ -4841,7 +4927,9 @@ async function submitMaterial() {
       type: kind,
       body: kind === 'link'
         ? link
-        : String(materialContent || '').trim(),
+        : materialContent !== undefined
+          ? String(materialContent || '').trim()
+          : String(existing?.body || '').trim(),
       fileName: kind === 'file'
         ? file?.name || existing?.fileName || ''
         : '',
@@ -5290,6 +5378,11 @@ document.addEventListener(
         }
       }
 
+      if (action === 'edit-content') {
+        editingNoteId = button.dataset.id;
+        openMaterialContentForm(editingNoteId);
+      }
+
       if (action === 'download-note') {
         downloadNoteFile(button.dataset.id);
       }
@@ -5404,13 +5497,7 @@ document.addEventListener(
       }
 
       if (action === 'delete-note') {
-        state.notes = state.notes.filter(
-          (item) =>
-            item.id !== button.dataset.id
-        );
-
-        await save();
-        renderAll();
+        await deleteNote(button.dataset.id);
       }
 
       if (action === 'reset-colors') {
@@ -5490,6 +5577,10 @@ document.addEventListener(
 
       if (event.target.id === 'material-form') {
         await submitMaterial();
+      }
+
+      if (event.target.id === 'material-content-form') {
+        await submitMaterialContent();
       }
 
       if (event.target.id === 'project-form') {

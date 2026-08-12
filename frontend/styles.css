@@ -1114,6 +1114,20 @@ img {
   white-space: pre;
 }
 
+.content-editor-intro {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 18px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.content-editor-intro small {
+  color: var(--muted);
+}
+
 .color-row {
   display: flex;
   align-items: center;
