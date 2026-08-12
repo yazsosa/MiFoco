@@ -5325,7 +5325,7 @@ document.addEventListener(
   'click',
   async (event) => {
     const authTab =
-      event.target.closest('[data-auth-mode]');
+      event.target.closest('.auth-tab[data-auth-mode]');
 
     if (authTab) {
       showAuth(authTab.dataset.authMode);
