@@ -2748,12 +2748,16 @@ function renderNotes() {
   const filter =
     $('#note-filter')?.value || 'all';
 
+  const folderFilter =
+    $('#note-folder-filter')?.value || 'all';
+
   const noteFilter = $('#note-filter');
 
   if (
     noteFilter &&
-    noteFilter.options.length === 1
+    noteFilter.options.length !== state.subjects.length + 1
   ) {
+    noteFilter.innerHTML = '<option value="all">Todas las materias</option>';
     noteFilter.insertAdjacentHTML(
       'beforeend',
       state.subjects
@@ -2765,6 +2769,20 @@ function renderNotes() {
         )
         .join('')
     );
+  }
+
+  const folderFilterElement = $('#note-folder-filter');
+  const folderNames = [...new Set(
+    state.notes
+      .map((note) => note.folder || '')
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b, 'es'));
+
+  if (folderFilterElement) {
+    const currentFolder = folderFilterElement.value;
+    folderFilterElement.innerHTML = '<option value="all">Todas las unidades</option>' +
+      folderNames.map((folder) => `<option value="${escapeHtml(folder)}">${escapeHtml(folder)}</option>`).join('');
+    folderFilterElement.value = folderNames.includes(currentFolder) ? currentFolder : 'all';
   }
 
   const notes = state.notes.filter(
@@ -2780,77 +2798,69 @@ function renderNotes() {
       (
         filter === 'all' ||
         note.subjectId === filter
+      ) &&
+      (
+        folderFilter === 'all' ||
+        note.folder === folderFilter
       )
   );
 
-  $('#notes-list').innerHTML =
-    notes.length
-      ? notes
-          .map(
-            (note) => `
-              <article class="note-card">
-                <div class="note-type">
-                  ${
-                    note.type === 'file'
-                      ? '▣'
-                      : note.type === 'link'
-                      ? '↗'
-                      : '✎'
-                  }
-                </div>
+  const noteMarkup = (note) => `
+    <article class="note-card">
+      <div class="note-type">${note.type === 'file' ? '▣' : note.type === 'link' ? '↗' : '✎'}</div>
+      <div class="row-main">
+        <h4>${escapeHtml(note.title)}</h4>
+        <div class="note-rich-preview">${noteContentMarkup(note)}</div>
+        <div class="note-meta">
+          ${note.folder ? `<span class="note-path">${escapeHtml(subjectName(note.subjectId))} &gt; ${escapeHtml(note.folder)}</span>` : escapeHtml(subjectName(note.subjectId))}
+          ${(note.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
+          ${note.type !== 'text' ? `<button class="text-button" data-action="edit-note" data-id="${note.id}">Editar</button>` : ''}
+          ${note.type === 'file' && note.fileData ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Exportar archivo</button>` : ''}
+          <button class="text-button" data-action="delete-note" data-id="${note.id}">Eliminar</button>
+        </div>
+      </div>
+    </article>
+  `;
 
-                <div class="row-main">
-                  <h4>${escapeHtml(note.title)}</h4>
+  const grouped = new Map();
+  notes.forEach((note) => {
+    const subject = subjectName(note.subjectId);
+    if (!grouped.has(subject)) grouped.set(subject, new Map());
+    const units = grouped.get(subject);
+    const unit = note.folder || 'Sin unidad';
+    if (!units.has(unit)) units.set(unit, []);
+    units.get(unit).push(note);
+  });
 
-                  <div class="note-rich-preview">
-                    ${noteContentMarkup(note)}
-                  </div>
+  $('#notes-list').innerHTML = grouped.size
+    ? [...grouped.entries()].map(([subject, units]) => `
+        <section class="material-subject-folder">
+          <h3>Materia: ${escapeHtml(subject)}</h3>
+          ${[...units.entries()].map(([unit, unitNotes]) => `
+            <div class="material-unit-folder">
+              <h4>Unidad: ${escapeHtml(unit)}</h4>
+              ${unitNotes.map(noteMarkup).join('')}
+            </div>
+          `).join('')}
+        </section>
+      `).join('')
+    : '<div class="empty">Todavía no hay apuntes.</div>';
+}
 
-                  <div class="note-meta">
-                    ${escapeHtml(
-                      subjectName(note.subjectId)
-                    )}
+function materialUnitOptions() {
+  const defaults = [
+    'Primera Unidad',
+    'Segunda Unidad',
+    'Tercera Unidad',
+    'Cuarta Unidad',
+    'Trabajos prácticos',
+    'Resúmenes'
+  ];
+  const values = [...new Set([...defaults, ...(state.folders || [])])];
 
-                    ${note.folder ? ` - ${escapeHtml(note.folder)}` : ''}
-
-                    ${(note.tags || []).map((tag) => `
-                      <span class="tag">${escapeHtml(tag)}</span>
-                    `).join('')}
-
-                    ${note.type !== 'text' ? `
-                      <button
-                        class="text-button"
-                        data-action="edit-note"
-                        data-id="${note.id}"
-                      >
-                        Editar
-                      </button>
-                    ` : ''}
-
-                    ${note.type === 'file' && note.fileData ? `
-                      <button
-                        class="text-button"
-                        data-action="download-note"
-                        data-id="${note.id}"
-                      >
-                        Exportar archivo
-                      </button>
-                    ` : ''}
-
-                    <button
-                      class="text-button"
-                      data-action="delete-note"
-                      data-id="${note.id}"
-                    >
-                      Eliminar
-                    </button>
-                  </div>
-                </div>
-              </article>
-            `
-          )
-          .join('')
-      : '<div class="empty">Todavía no hay apuntes.</div>';
+  return values.map((folder) => `
+    <option value="${escapeHtml(folder)}"></option>
+  `).join('');
 }
 
 function exportMaterials() {
@@ -4271,18 +4281,17 @@ function openNoteForm() {
           </div>
 
           <div class="field full">
-            <label for="note-folder">Carpeta</label>
+            <label for="note-folder">Unidad o carpeta dentro de la materia</label>
             <input
               class="input"
               id="note-folder"
               list="note-folder-options"
-              placeholder="Por ejemplo: Matemática"
+              placeholder="Por ejemplo: Primera Unidad"
             >
             <datalist id="note-folder-options">
-              ${state.folders.map((folder) => `
-                <option value="${escapeHtml(folder)}"></option>
-              `).join('')}
+              ${materialUnitOptions()}
             </datalist>
+            <small>Se guardará como Materia &gt; Unidad.</small>
           </div>
         </div>
 
@@ -4357,13 +4366,12 @@ function openMaterialForm(noteId = null) {
         </div>
 
         <div class="field">
-          <label for="material-folder">Carpeta</label>
-          <input class="input" id="material-folder" list="material-folder-options" placeholder="Por ejemplo: Unidad 1">
+          <label for="material-folder">Unidad o carpeta dentro de la materia</label>
+          <input class="input" id="material-folder" list="material-folder-options" placeholder="Por ejemplo: Primera Unidad">
           <datalist id="material-folder-options">
-            ${state.folders.map((folder) => `
-              <option value="${escapeHtml(folder)}"></option>
-            `).join('')}
+            ${materialUnitOptions()}
           </datalist>
+          <small>Se guardará como Materia &gt; Unidad.</small>
         </div>
 
         <div class="dialog-actions">
@@ -5202,7 +5210,8 @@ document.addEventListener(
       [
         'subject-filter',
         'event-filter',
-        'note-filter'
+        'note-filter',
+        'note-folder-filter'
       ].includes(id)
     ) {
       renderAll();
