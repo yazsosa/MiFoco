@@ -4889,10 +4889,6 @@ async function submitMaterial() {
     kind === 'file' &&
     $('#material-content-field')?.dataset.editableText === 'true' &&
     materialContent !== undefined;
-  const wordEditor =
-    !existing &&
-    kind === 'file' &&
-    $('#material-content-field')?.dataset.wordEditor === 'true';
 
   if (kind === 'file' && !file && !existing?.fileData) {
     throw new Error('Elegí un archivo para subir.');
@@ -4965,15 +4961,6 @@ async function submitMaterial() {
 
   if (kind === 'link') {
     await complete();
-    return;
-  }
-
-  if (wordEditor && materialContent !== undefined) {
-    const wordData = await writeWordContent(materialContent || '');
-    await complete(
-      wordData,
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
     return;
   }
 
