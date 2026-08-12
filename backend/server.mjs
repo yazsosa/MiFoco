@@ -25,6 +25,7 @@ const STATES_FILE = path.join(DATA_DIR, 'states.json');
 const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 const PORT = Number(process.env.PORT || 3030);
+const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
@@ -881,8 +882,8 @@ const server = http.createServer(
 
 await loadStores();
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log(
-    `MiFacu listo en http://localhost:${PORT}`
+    `MiFacu listo en http://${HOST}:${PORT}`
   );
 });

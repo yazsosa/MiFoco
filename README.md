@@ -12,6 +12,12 @@ npm run dev
 
 Luego abrir `http://localhost:3030`.
 
+La dirección local es solamente para desarrollar en tu computadora. Cuando se publique, la aplicación se abrirá con una dirección pública del hosting, por ejemplo `https://mifacu.onrender.com/#dashboard`.
+
+## Publicación online
+
+Antes de publicar, hay que conectar una base de datos online. Los archivos JSON de `backend/data/` sirven para desarrollo local, pero un hosting puede reiniciar su almacenamiento y borrar los cambios. La siguiente etapa es migrar cuentas, perfiles y estados a Supabase y luego publicar el servidor en Render.
+
 ## Estructura
 
 - `frontend/`: interfaz responsive en HTML, CSS y JavaScript modular.
