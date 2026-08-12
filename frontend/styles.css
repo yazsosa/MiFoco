@@ -1849,6 +1849,13 @@ dialog::backdrop {
   text-underline-offset: 3px;
 }
 
+.note-file-content {
+  max-width: 780px;
+  margin-top: 8px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
 @media (max-width: 700px) {
   .project-card-head,
   .project-card-footer {

@@ -2938,10 +2938,14 @@ function exportMaterials() {
 function noteContentMarkup(note) {
   if (note.type === 'file') {
     const fileName = note.fileName || 'Archivo adjunto';
-
-    return note.fileData
+    const fileLink = note.fileData
       ? `<a class="note-file-link" href="${escapeHtml(note.fileData)}" download="${escapeHtml(fileName)}">${escapeHtml(fileName)} - Descargar</a>`
       : escapeHtml(fileName);
+    const editableContent = note.body
+      ? `<div class="note-file-content">${escapeHtml(note.body)}</div>`
+      : '';
+
+    return `${fileLink}${editableContent}`;
   }
 
   if (note.type === 'link') {
@@ -4555,9 +4559,11 @@ function openMaterialForm(noteId = null) {
 
   const isFile = existing?.type !== 'link';
   const editableText = isEditableTextMaterial(existing);
-  const editableTextContent = editableText
-    ? decodeTextDataUrl(existing.fileData)
-    : '';
+  const editableTextContent = existing?.body || (
+    editableText
+      ? decodeTextDataUrl(existing.fileData)
+      : ''
+  );
 
   openDialog(
     existing ? 'Editar material' : 'Agregar material',
@@ -4589,10 +4595,10 @@ function openMaterialForm(noteId = null) {
           <small>${existing ? 'Elegí otro archivo si querés reemplazar el actual.' : 'PDF, imágenes y documentos. Máximo 10 MB.'}</small>
         </div>
 
-        <div class="field ${editableText ? '' : 'hidden'}" id="material-content-field" data-editable-text="${editableText ? 'true' : 'false'}">
-          <label for="material-content">Contenido del archivo</label>
+        <div class="field ${isFile ? '' : 'hidden'}" id="material-content-field" data-editable-text="${editableText ? 'true' : 'false'}">
+          <label for="material-content">Contenido editable</label>
           <textarea class="input material-content-editor" id="material-content" rows="12" placeholder="Escribí el contenido del archivo">${escapeHtml(editableTextContent)}</textarea>
-          <small>Disponible para archivos de texto. Los PDF y DOCX se reemplazan subiendo una nueva versión.</small>
+          <small>${editableText ? 'Podés editar el texto y guardar los cambios.' : 'Podés escribir o pegar acá el contenido que quieras conservar junto al archivo. Para reemplazar el PDF o DOCX original, subí una nueva versión.'}</small>
         </div>
 
         <div class="field ${existing?.type === 'link' ? '' : 'hidden'}" id="material-link-field">
@@ -4789,7 +4795,9 @@ async function submitMaterial() {
       title: $('#material-title').value.trim(),
       subjectId: $('#material-subject').value,
       type: kind,
-      body: kind === 'link' ? link : '',
+      body: kind === 'link'
+        ? link
+        : String(materialContent || '').trim(),
       fileName: kind === 'file'
         ? file?.name || existing?.fileName || ''
         : '',
@@ -5495,6 +5503,7 @@ document.addEventListener(
       const isFile = event.target.value === 'file';
       $('#material-file-field')?.classList.toggle('hidden', !isFile);
       $('#material-link-field')?.classList.toggle('hidden', isFile);
+      $('#material-content-field')?.classList.toggle('hidden', !isFile);
     }
 
     if (id === 'material-file') {
@@ -5504,7 +5513,9 @@ document.addEventListener(
 
       if (contentField && content) {
         const editable = isEditableTextFile(file);
-        contentField.classList.toggle('hidden', !editable);
+        // El campo también sirve para guardar texto asociado a un PDF, DOCX
+        // u otro archivo que el navegador no puede modificar directamente.
+        contentField.classList.remove('hidden');
         contentField.dataset.editableText = editable ? 'true' : 'false';
 
         if (editable && file) {
