@@ -4880,7 +4880,7 @@ async function submitMaterial() {
     return;
   }
 
-  if (wordEditor && !file && existing?.fileData) {
+  if (wordEditor && materialContent !== undefined) {
     const wordData = await writeWordContent(materialContent || '');
     await complete(
       wordData,
