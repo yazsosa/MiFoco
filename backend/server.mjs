@@ -683,10 +683,6 @@ function sharedPayload(state, share) {
   const career = careerForShare(study.career);
 
   if (share.kind === 'plan') {
-    const statuses = Array.isArray(study.career?.statuses)
-      ? study.career.statuses
-      : [];
-
     return {
       kind: 'plan',
       title: study.title || career.name || 'Plan de estudios',
@@ -696,14 +692,7 @@ function sharedPayload(state, share) {
         code: subject.code || '',
         teacher: subject.teacher || '',
         year: subject.year || '',
-        term: subject.term || '',
-        courseGrade: subject.courseGrade ?? null,
-        finalGrade: subject.finalGrade ?? null,
-        status: subject.status || 'pending',
-        statusLabel:
-          statuses.find((item) => item.id === subject.status)?.label ||
-          subject.status ||
-          'Pendiente'
+        term: subject.term || ''
       }))
     };
   }

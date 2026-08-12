@@ -343,7 +343,7 @@ function renderSharedView(shared) {
           <button class="button primary" type="button" data-action="save-shared">
             Guardar en mi MiFacu
           </button>
-          <small id="shared-import-status" class="muted">Se agregará a tu estudio activo sin borrar tus datos.</small>
+          <small id="shared-import-status" class="muted">Solo se compartirán las materias, sin notas ni estados.</small>
         </div>
         <div class="shared-table-wrap">
           <table class="shared-table">
@@ -352,9 +352,6 @@ function renderSharedView(shared) {
                 <th>Materia</th>
                 <th>Año</th>
                 <th>Período</th>
-                <th>Estado</th>
-                <th>Nota cursada</th>
-                <th>Nota final</th>
               </tr>
             </thead>
             <tbody>
@@ -367,12 +364,9 @@ function renderSharedView(shared) {
                     </td>
                     <td>${escapeHtml(subject.year || '—')}</td>
                     <td>${escapeHtml(subject.term || '—')}</td>
-                    <td>${escapeHtml(subject.statusLabel || 'Pendiente')}</td>
-                    <td>${escapeHtml(subject.courseGrade ?? '—')}</td>
-                    <td>${escapeHtml(subject.finalGrade ?? '—')}</td>
                   </tr>
                 `).join('')
-                : '<tr><td colspan="6">Todavía no hay materias cargadas.</td></tr>'}
+                : '<tr><td colspan="3">Todavía no hay materias cargadas.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -480,9 +474,9 @@ function importedSubjectId(subject) {
     teacher: subject?.teacher || '',
     year: Number(subject?.year) || 1,
     term: subject?.term || '',
-    courseGrade: subject?.courseGrade ?? null,
-    finalGrade: subject?.finalGrade ?? null,
-    status: subject?.status || 'pending'
+    courseGrade: null,
+    finalGrade: null,
+    status: 'pending'
   };
 
   state.subjects.push(created);
@@ -499,7 +493,7 @@ async function importSharedPayload(shared) {
     throw new Error('No hay un estudio activo para guardar este contenido.');
   }
 
-  if (needsAcademicSetup() && shared.career) {
+  if (shared.kind === 'plan' && needsAcademicSetup() && shared.career) {
     state.career = {
       ...state.career,
       ...sharedCareerValues(shared.career)
@@ -510,7 +504,12 @@ async function importSharedPayload(shared) {
 
   if (shared.kind === 'plan') {
     (shared.subjects || []).forEach((subject) => {
-      importedSubjectId(subject);
+      importedSubjectId({
+        ...subject,
+        courseGrade: null,
+        finalGrade: null,
+        status: 'pending'
+      });
     });
   }
 
@@ -605,7 +604,7 @@ async function createShare(kind) {
         <input class="input" id="share-link" readonly value="${escapeHtml(link)}">
         <button class="button" type="button" data-action="copy-share-link">Copiar</button>
       </div>
-      <small class="muted">No incluye tus apuntes, proyectos, eventos ni datos de acceso.</small>
+      <small class="muted">Solo incluye la estructura del plan: materias, códigos, docentes, año y período. No incluye notas, estados, parciales, apuntes, proyectos ni datos de acceso.</small>
     `
   );
 }
