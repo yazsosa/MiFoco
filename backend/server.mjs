@@ -26,6 +26,14 @@ const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 const PORT = Number(process.env.PORT || 3030);
 const HOST = process.env.HOST || '0.0.0.0';
+const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SUPABASE_SERVICE_ROLE_KEY = String(
+  process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+);
+const SUPABASE_CONFIGURED = Boolean(
+  SUPABASE_URL &&
+  SUPABASE_SERVICE_ROLE_KEY
+);
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
@@ -93,6 +101,126 @@ let userStates = {};
 
 const sessions = new Map();
 
+async function supabaseRequest(pathname, options = {}) {
+  if (!SUPABASE_CONFIGURED) {
+    throw new Error('Supabase no está configurado.');
+  }
+
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/${pathname}`,
+    {
+      ...options,
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        'content-type': 'application/json',
+        ...(options.headers || {})
+      }
+    }
+  );
+
+  const text = await response.text();
+  let body = null;
+
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
+
+  if (!response.ok) {
+    const detail =
+      typeof body === 'string'
+        ? body
+        : body?.message || body?.hint || body?.details || 'Error de Supabase';
+
+    throw new Error(`Supabase respondió ${response.status}: ${detail}`);
+  }
+
+  return body;
+}
+
+function userFromSupabaseRow(row) {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    passwordHash: row.password_hash,
+    avatarData: row.avatar_data || '',
+    createdAt: row.created_at || new Date().toISOString()
+  };
+}
+
+function userToSupabaseRow(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    password_hash: user.passwordHash,
+    avatar_data: user.avatarData || '',
+    created_at: user.createdAt
+  };
+}
+
+async function loadSupabaseStores() {
+  const remoteUsers = await supabaseRequest(
+    'mifacu_users?select=id,email,name,password_hash,avatar_data,created_at'
+  );
+
+  if (!remoteUsers?.length) {
+    const localAuth = await readJson(USERS_FILE, {
+      version: 1,
+      users: []
+    });
+    const localStates = await readJson(STATES_FILE, {});
+    const localUsers = Array.isArray(localAuth?.users)
+      ? localAuth.users
+      : [];
+
+    if (localUsers.length) {
+      users = localUsers;
+      userStates =
+        localStates &&
+        typeof localStates === 'object' &&
+        !Array.isArray(localStates)
+          ? localStates
+          : {};
+
+      await Promise.all([
+        saveUsers(),
+        saveStates()
+      ]);
+
+      console.log(
+        'Datos locales migrados a Supabase correctamente.'
+      );
+
+      return;
+    }
+  }
+
+  users = Array.isArray(remoteUsers)
+    ? remoteUsers.map(userFromSupabaseRow)
+    : [];
+
+  const remoteStates = await supabaseRequest(
+    'mifacu_states?select=user_id,state,updated_at'
+  );
+
+  userStates = {};
+
+  if (Array.isArray(remoteStates)) {
+    for (const row of remoteStates) {
+      userStates[row.user_id] = normalizeState({
+        ...(row.state || {}),
+        updatedAt: row.updated_at || row.state?.updatedAt
+      });
+    }
+  }
+}
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -114,6 +242,11 @@ async function readJson(file, fallback) {
 }
 
 async function loadStores() {
+  if (SUPABASE_CONFIGURED) {
+    await loadSupabaseStores();
+    return;
+  }
+
   await mkdir(DATA_DIR, { recursive: true });
 
   const auth = await readJson(USERS_FILE, {
@@ -144,6 +277,21 @@ async function loadStores() {
 }
 
 function saveUsers() {
+  if (SUPABASE_CONFIGURED) {
+    if (!users.length) return Promise.resolve();
+
+    return supabaseRequest(
+      'mifacu_users?on_conflict=id',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify(users.map(userToSupabaseRow))
+      }
+    ).then(() => undefined);
+  }
+
   return writeJson(USERS_FILE, {
     version: 1,
     users
@@ -151,6 +299,29 @@ function saveUsers() {
 }
 
 function saveStates() {
+  if (SUPABASE_CONFIGURED) {
+    const rows = Object.entries(userStates)
+      .filter(([userId]) => userId !== '__legacy__')
+      .map(([userId, state]) => ({
+        user_id: userId,
+        state: normalizeState(state),
+        updated_at: state?.updatedAt || new Date().toISOString()
+      }));
+
+    if (!rows.length) return Promise.resolve();
+
+    return supabaseRequest(
+      'mifacu_states?on_conflict=user_id',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify(rows)
+      }
+    ).then(() => undefined);
+  }
+
   return writeJson(STATES_FILE, userStates);
 }
 
@@ -555,7 +726,8 @@ const server = http.createServer(
       ) {
         return sendJson(res, 200, {
           ok: true,
-          service: 'mifacu-api'
+          service: 'mifacu-api',
+          storage: SUPABASE_CONFIGURED ? 'supabase' : 'local'
         });
       }
 
@@ -884,6 +1056,8 @@ await loadStores();
 
 server.listen(PORT, HOST, () => {
   console.log(
-    `MiFacu listo en http://${HOST}:${PORT}`
+    `MiFacu listo en http://${HOST}:${PORT} · almacenamiento: ${
+      SUPABASE_CONFIGURED ? 'Supabase' : 'local'
+    }`
   );
 });

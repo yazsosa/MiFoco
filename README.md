@@ -16,7 +16,7 @@ La dirección local es solamente para desarrollar en tu computadora. Cuando se p
 
 ## Publicación online
 
-Antes de publicar, hay que conectar una base de datos online. Los archivos JSON de `backend/data/` sirven para desarrollo local, pero un hosting puede reiniciar su almacenamiento y borrar los cambios. La siguiente etapa es migrar cuentas, perfiles y estados a Supabase y luego publicar el servidor en Render.
+El backend puede guardar los datos en Supabase cuando recibe las variables `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Si esas variables no existen, continúa usando los archivos JSON de `backend/data/` para desarrollo local. La clave secreta debe configurarse únicamente como variable privada del hosting y nunca subirse al repositorio.
 
 ## Estructura
 
