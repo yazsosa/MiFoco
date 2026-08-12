@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mifacu-shell-v1';
+const CACHE_NAME = 'mifacu-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
