@@ -566,6 +566,26 @@ function ensureCareer() {
   state.schedule = activeStudy.schedule;
 }
 
+function needsAcademicSetup() {
+  if (!state?.career) {
+    return true;
+  }
+
+  const university = String(
+    state.career.universityName ||
+    state.career.institution ||
+    ''
+  ).trim();
+
+  const career = String(
+    state.career.careerName ||
+    state.career.name ||
+    ''
+  ).trim();
+
+  return !university || !career;
+}
+
 function syncActiveStudy() {
   if (!state) {
     return;
@@ -1254,12 +1274,19 @@ async function submitAuth() {
   state = await api('/api/state');
 
   ensureCareer();
+  const academicSetupRequired =
+    needsAcademicSetup();
   showApp();
   removeSharedSection();
   ensureSchedulePage();
-  navigate(pageFromLocation(), {
-    updateUrl: false
-  });
+  navigate(
+    academicSetupRequired
+      ? 'profile'
+      : pageFromLocation(),
+    {
+      updateUrl: academicSetupRequired
+    }
+  );
   renderAll();
   checkNotifications();
 
@@ -4496,11 +4523,18 @@ async function boot() {
     state = await api('/api/state');
 
     ensureCareer();
+    const academicSetupRequired =
+      needsAcademicSetup();
     showApp();
     ensureSchedulePage();
-    navigate(pageFromLocation(), {
-      updateUrl: false
-    });
+    navigate(
+      academicSetupRequired
+        ? 'profile'
+        : pageFromLocation(),
+      {
+        updateUrl: academicSetupRequired
+      }
+    );
     renderAll();
     checkNotifications();
 
