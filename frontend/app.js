@@ -201,6 +201,7 @@ let editingSubjectId = null;
 let editingStudyId = null;
 let editingProjectId = null;
 let editingScheduleId = null;
+let editingNoteId = null;
 let notificationTimer = null;
 
 const PAGE_NAMES = new Set([
@@ -2178,6 +2179,16 @@ function renderNotes() {
                       <span class="tag">${escapeHtml(tag)}</span>
                     `).join('')}
 
+                    ${note.type !== 'text' ? `
+                      <button
+                        class="text-button"
+                        data-action="edit-note"
+                        data-id="${note.id}"
+                      >
+                        Editar
+                      </button>
+                    ` : ''}
+
                     <button
                       class="text-button"
                       data-action="delete-note"
@@ -3173,11 +3184,11 @@ function closeDialog() {
   }
 }
 
-function subjectOptions() {
+function subjectOptions(selectedId = '') {
   return state.subjects
     .map(
       (subject) =>
-        `<option value="${subject.id}">${escapeHtml(
+        `<option value="${subject.id}" ${subject.id === selectedId ? 'selected' : ''}>${escapeHtml(
           subject.name
         )}</option>`
     )
@@ -3572,40 +3583,48 @@ function openNoteForm() {
   $('#note-file')?.closest('.field')?.remove();
 }
 
-function openMaterialForm() {
+function openMaterialForm(noteId = null) {
+  editingNoteId = noteId;
+
+  const existing = noteId
+    ? state.notes.find((note) => note.id === noteId)
+    : null;
+
+  const isFile = existing?.type !== 'link';
+
   openDialog(
-    'Agregar material',
+    existing ? 'Editar material' : 'Agregar material',
     `
       <form id="material-form">
         <div class="field">
           <label for="material-title">Nombre del material</label>
-          <input class="input" id="material-title" required>
+          <input class="input" id="material-title" required value="${escapeHtml(existing?.title || '')}">
         </div>
 
         <div class="field">
           <label for="material-subject">Materia</label>
           <select class="select" id="material-subject" required>
-            ${subjectOptions()}
+            ${subjectOptions(existing?.subjectId || '')}
           </select>
         </div>
 
         <div class="field">
           <label for="material-kind">Qué querés agregar</label>
           <select class="select" id="material-kind">
-            <option value="file">Subir un archivo</option>
-            <option value="link">Guardar un enlace</option>
+            <option value="file" ${isFile ? 'selected' : ''}>Subir un archivo</option>
+            <option value="link" ${existing?.type === 'link' ? 'selected' : ''}>Guardar un enlace</option>
           </select>
         </div>
 
-        <div class="field" id="material-file-field">
+        <div class="field ${isFile ? '' : 'hidden'}" id="material-file-field">
           <label for="material-file">Archivo</label>
           <input class="input" id="material-file" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,image/*">
           <small>PDF, imágenes y documentos. Máximo 10 MB.</small>
         </div>
 
-        <div class="field hidden" id="material-link-field">
+        <div class="field ${existing?.type === 'link' ? '' : 'hidden'}" id="material-link-field">
           <label for="material-link">Enlace</label>
-          <input class="input" id="material-link" type="url" placeholder="https://...">
+          <input class="input" id="material-link" type="url" placeholder="https://..." value="${escapeHtml(existing?.body || '')}">
         </div>
 
         <div class="field">
@@ -3630,6 +3649,13 @@ function openMaterialForm() {
       </form>
     `
   );
+
+  if (existing) {
+    $('#material-tags').value =
+      (existing.tags || []).join(', ');
+    $('#material-folder').value =
+      existing.folder || '';
+  }
 }
 
 async function submitSubject() {
@@ -3745,8 +3771,11 @@ async function submitMaterial() {
   const kind = $('#material-kind').value;
   const file = $('#material-file').files[0];
   const link = safeExternalUrl($('#material-link').value);
+  const existing = editingNoteId
+    ? state.notes.find((note) => note.id === editingNoteId)
+    : null;
 
-  if (kind === 'file' && !file) {
+  if (kind === 'file' && !file && !existing?.fileData) {
     throw new Error('Elegí un archivo para subir.');
   }
 
@@ -3764,32 +3793,51 @@ async function submitMaterial() {
     state.folders.push(folder);
   }
 
-  const complete = async (fileData = '') => {
-    state.notes.unshift({
-      id: `n-${crypto.randomUUID()}`,
+  const complete = async (fileData = existing?.fileData || '') => {
+    const updated = {
+      id: existing?.id || `n-${crypto.randomUUID()}`,
       title: $('#material-title').value.trim(),
       subjectId: $('#material-subject').value,
       type: kind,
       body: kind === 'link' ? link : '',
-      fileName: file?.name || '',
-      fileData,
-      fileType: file?.type || '',
-      fileSize: file?.size || 0,
+      fileName: kind === 'file'
+        ? file?.name || existing?.fileName || ''
+        : '',
+      fileData: kind === 'file' ? fileData : '',
+      fileType: kind === 'file'
+        ? file?.type || existing?.fileType || ''
+        : '',
+      fileSize: kind === 'file'
+        ? file?.size || existing?.fileSize || 0
+        : 0,
       tags: $('#material-tags').value
         .split(',')
         .map((tag) => tag.trim())
         .filter(Boolean),
       folder,
-      createdAt: new Date().toISOString().slice(0, 10)
-    });
+      createdAt: existing?.createdAt || new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString()
+    };
+
+    if (existing) {
+      Object.assign(existing, updated);
+    } else {
+      state.notes.unshift(updated);
+    }
 
     await save();
+    editingNoteId = null;
     closeDialog();
     renderAll();
   };
 
   if (kind === 'link') {
     await complete();
+    return;
+  }
+
+  if (!file && existing?.fileData) {
+    await complete(existing.fileData);
     return;
   }
 
@@ -4147,6 +4195,16 @@ document.addEventListener(
 
       if (action === 'new-material') {
         openMaterialForm();
+      }
+
+      if (action === 'edit-note') {
+        const note = state.notes.find(
+          (item) => item.id === button.dataset.id
+        );
+
+        if (note?.type === 'link' || note?.type === 'file') {
+          openMaterialForm(note.id);
+        }
       }
 
       if (action === 'new-project') {
