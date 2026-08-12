@@ -688,6 +688,25 @@ function sanitizeRichText(value = '') {
   return documentFragment.body.innerHTML;
 }
 
+function plainTextToRichText(value = '') {
+  return escapeHtml(String(value || '')).replace(/\r?\n/g, '<br>');
+}
+
+function richTextToPlainText(value = '') {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(
+    sanitizeRichText(value),
+    'text/html'
+  );
+
+  return String(
+    parsed.body.innerText || parsed.body.textContent || ''
+  )
+    .replace(/\u00a0/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 const numberOrNull = (value) => {
   const text = String(value ?? '').trim();
 
@@ -4701,6 +4720,14 @@ function openMaterialContentForm(noteId) {
 
   const wordMaterial = isEditableWordMaterial(existing);
   const editableText = isEditableTextMaterial(existing);
+  const savedContent = existing.body || (
+    editableText
+      ? decodeTextDataUrl(existing.fileData)
+      : ''
+  );
+  const initialContent = /<[a-z][\s\S]*>/i.test(savedContent)
+    ? sanitizeRichText(savedContent)
+    : plainTextToRichText(savedContent);
 
   openDialog(
     'Editar contenido',
@@ -4712,7 +4739,26 @@ function openMaterialContentForm(noteId) {
         </div>
         <div class="field full">
           <label for="material-content-only">Contenido</label>
-          <textarea class="input material-content-editor" id="material-content-only" rows="18">${escapeHtml(existing.body || (editableText ? decodeTextDataUrl(existing.fileData) : ''))}</textarea>
+          <div class="rich-editor" data-editor>
+            <div class="rich-toolbar" role="toolbar" aria-label="Formato del contenido">
+              <button type="button" class="rich-tool" data-editor-command="bold" title="Negrita"><b>N</b></button>
+              <button type="button" class="rich-tool" data-editor-command="italic" title="Cursiva"><i>C</i></button>
+              <button type="button" class="rich-tool" data-editor-command="underline" title="Subrayado"><u>S</u></button>
+              <button type="button" class="rich-tool" data-editor-command="formatBlock" data-editor-value="h2" title="Título">T1</button>
+              <button type="button" class="rich-tool" data-editor-command="formatBlock" data-editor-value="h3" title="Subtítulo">T2</button>
+              <button type="button" class="rich-tool" data-editor-command="insertUnorderedList" title="Lista">Lista</button>
+              <button type="button" class="rich-tool" data-editor-command="insertOrderedList" title="Lista numerada">Numerada</button>
+              <button type="button" class="rich-tool" data-editor-command="createLink" title="Agregar enlace">Enlace</button>
+            </div>
+            <div
+              class="rich-editor-content"
+              id="material-content-only"
+              contenteditable="true"
+              role="textbox"
+              aria-multiline="true"
+              data-placeholder="Escribí el contenido acá..."
+            >${initialContent}</div>
+          </div>
         </div>
         <div class="dialog-actions">
           <button type="button" class="button" data-action="close-dialog">Cancelar</button>
@@ -4726,7 +4772,9 @@ function openMaterialContentForm(noteId) {
     readWordContent(existing.fileData)
       .then((text) => {
         const content = $('#material-content-only');
-        if (content && !content.value.trim()) content.value = text;
+        if (content && !content.textContent.trim()) {
+          content.innerHTML = plainTextToRichText(text);
+        }
       })
       .catch(() => {});
   }
@@ -4734,17 +4782,19 @@ function openMaterialContentForm(noteId) {
 
 async function submitMaterialContent() {
   const existing = state.notes.find((note) => note.id === editingNoteId);
-  const content = $('#material-content-only')?.value ?? '';
+  const editor = $('#material-content-only');
+  const content = editor ? sanitizeRichText(editor.innerHTML) : '';
+  const plainContent = richTextToPlainText(content);
 
   if (!existing) return;
 
   if (isEditableWordMaterial(existing)) {
-    existing.fileData = await writeWordContent(content);
+    existing.fileData = await writeWordContent(plainContent);
     existing.fileType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     existing.fileSize = Math.round(existing.fileData.length * 0.75);
   } else if (isEditableTextMaterial(existing)) {
-    existing.fileData = textDataUrl(content, existing.fileType || 'text/plain');
-    existing.fileSize = new Blob([content]).size;
+    existing.fileData = textDataUrl(plainContent, existing.fileType || 'text/plain');
+    existing.fileSize = new Blob([plainContent]).size;
   }
 
   existing.body = content;
@@ -5235,7 +5285,10 @@ document.addEventListener(
       }
 
       document.execCommand(command, false, value);
-      $('#note-body')?.focus();
+      editorTool
+        .closest('.rich-editor')
+        ?.querySelector('.rich-editor-content')
+        ?.focus();
       return;
     }
 
