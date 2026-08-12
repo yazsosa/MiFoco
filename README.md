@@ -16,7 +16,7 @@ La dirección local es solamente para desarrollar en tu computadora. Cuando se p
 
 ## Publicación online
 
-El backend puede guardar los datos en Supabase cuando recibe las variables `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Si esas variables no existen, continúa usando los archivos JSON de `backend/data/` para desarrollo local. La clave secreta debe configurarse únicamente como variable privada del hosting y nunca subirse al repositorio.
+El backend puede guardar los datos en Supabase cuando recibe las variables `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Si esas variables no existen, continúa usando los archivos JSON de `backend/data/` para desarrollo local. Las claves secretas deben configurarse únicamente como variables privadas del hosting y nunca subirse al repositorio. En Render también configurá `SESSION_SECRET` con una cadena larga y privada para conservar las sesiones después de reiniciar el servicio.
 
 ## Estructura
 

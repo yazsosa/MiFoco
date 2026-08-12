@@ -5,7 +5,8 @@ import {
   randomBytes,
   randomUUID,
   scryptSync,
-  timingSafeEqual
+  timingSafeEqual,
+  createHmac
 } from 'node:crypto';
 import {
   mkdir,
@@ -13,6 +14,13 @@ import {
   rename,
   writeFile
 } from 'node:fs/promises';
+import mammoth from 'mammoth';
+import {
+  Document,
+  Packer,
+  Paragraph,
+  TextRun
+} from 'docx';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SERVER_DIR, '..');
@@ -33,6 +41,11 @@ const SUPABASE_SERVICE_ROLE_KEY = String(
 const SUPABASE_CONFIGURED = Boolean(
   SUPABASE_URL &&
   SUPABASE_SERVICE_ROLE_KEY
+);
+const SESSION_SECRET = String(
+  process.env.SESSION_SECRET ||
+  SUPABASE_SERVICE_ROLE_KEY ||
+  'mifacu-local-session-secret'
 );
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -560,13 +573,64 @@ function cookieValue(req, name) {
     ?.slice(name.length + 1);
 }
 
+function sessionToken(userId) {
+  const payload = Buffer.from(String(userId), 'utf8').toString('base64url');
+  const signature = createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+
+  return `${payload}.${signature}`;
+}
+
+function userIdFromSessionToken(value = '') {
+  const [payload, signature] = String(value).split('.');
+
+  if (!payload || !signature) return '';
+
+  const expected = createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+
+  if (signature.length !== expected.length) return '';
+
+  try {
+    if (!timingSafeEqual(
+      Buffer.from(signature),
+      Buffer.from(expected)
+    )) return '';
+
+    return Buffer.from(payload, 'base64url').toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function bufferFromDataUrl(dataUrl = '') {
+  const value = String(dataUrl);
+  const comma = value.indexOf(',');
+
+  if (comma < 0) return null;
+
+  const metadata = value.slice(0, comma);
+  const data = value.slice(comma + 1);
+
+  try {
+    return /;base64/i.test(metadata)
+      ? Buffer.from(data, 'base64')
+      : Buffer.from(decodeURIComponent(data), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function currentUser(req) {
-  const session = sessions.get(
-    cookieValue(req, 'mifacu_sid')
-  );
+  const cookie = cookieValue(req, 'mifacu_sid') || '';
+  const signedUserId = userIdFromSessionToken(cookie);
+  const session = sessions.get(cookie);
+  const userId = signedUserId || session?.userId;
 
   return users.find(
-    (user) => user.id === session?.userId
+    (user) => user.id === userId
   ) || null;
 }
 
@@ -913,7 +977,7 @@ const server = http.createServer(
           saveStates()
         ]);
 
-        const sid = randomBytes(32).toString('hex');
+        const sid = sessionToken(user.id);
 
         sessions.set(sid, {
           userId: user.id
@@ -957,7 +1021,7 @@ const server = http.createServer(
           });
         }
 
-        const sid = randomBytes(32).toString('hex');
+        const sid = sessionToken(user.id);
 
         sessions.set(sid, {
           userId: user.id
@@ -1098,6 +1162,56 @@ const server = http.createServer(
           200,
           clone(userStates[user.id])
         );
+      }
+
+      if (
+        url.pathname === '/api/material/docx/read' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const body = await readBody(req);
+        const fileBuffer = bufferFromDataUrl(body.fileData);
+
+        if (!fileBuffer) {
+          return sendJson(res, 400, {
+            error: 'No se encontró el archivo de Word.'
+          });
+        }
+
+        const result = await mammoth.extractRawText({ buffer: fileBuffer });
+
+        return sendJson(res, 200, {
+          text: result.value || ''
+        });
+      }
+
+      if (
+        url.pathname === '/api/material/docx/write' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const body = await readBody(req);
+        const text = String(body.text || '');
+        const paragraphs = text.split(/\r?\n/).map(
+          (line) => new Paragraph({
+            children: [new TextRun({ text: line })]
+          })
+        );
+
+        const document = new Document({
+          sections: [{ children: paragraphs.length ? paragraphs : [new Paragraph('')] }]
+        });
+        const fileBuffer = await Packer.toBuffer(document);
+
+        return sendJson(res, 200, {
+          fileData: `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${fileBuffer.toString('base64')}`
+        });
       }
 
       if (

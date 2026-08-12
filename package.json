@@ -6,5 +6,9 @@
   "scripts": {
     "dev": "node backend/server.mjs",
     "start": "node backend/server.mjs"
+  },
+  "dependencies": {
+    "docx": "^9.5.1",
+    "mammoth": "^1.9.0"
   }
 }
