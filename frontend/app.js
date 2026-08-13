@@ -5189,10 +5189,22 @@ async function submitProfile() {
 
     user = result.user;
 
-    state.career = {
-      ...state.career,
+    // La carrera visible y la carrera del estudio activo deben actualizarse
+    // juntas. Si solo actualizamos state.career, save() ejecuta
+    // syncActiveStudy() y vuelve a copiar los datos anteriores del estudio.
+    const activeStudy = state.studyPlans.find(
+      (study) => study.id === state.activeStudyId
+    );
+    const mergedCareer = {
+      ...(activeStudy?.career || state.career),
       ...career
     };
+
+    if (activeStudy) {
+      activeStudy.career = mergedCareer;
+    }
+
+    state.career = mergedCareer;
 
     await save();
 
