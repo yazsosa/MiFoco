@@ -2937,7 +2937,7 @@ function renderNotes() {
           ${(note.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
           <button class="text-button" data-action="edit-note" data-id="${note.id}">Editar información</button>
           ${note.type !== 'link' ? `<button class="text-button" data-action="edit-content" data-id="${note.id}">Editar contenido</button>` : ''}
-          ${note.type === 'file' && note.fileData ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Descargar archivo</button>` : ''}
+          ${note.type === 'file' && (note.fileData || note.storagePath) ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Descargar archivo</button>` : ''}
           <button class="text-button" data-action="delete-note" data-id="${note.id}">Eliminar</button>
         </div>
       </div>
@@ -2987,25 +2987,29 @@ function materialUnitOptions() {
 
 function exportMaterials() {
   const materials = (state.notes || []).filter(
-    (note) => note.type === 'file' && note.fileData
+    (note) => note.type === 'file' && (note.fileData || note.storagePath)
   );
   const textNotes = (state.notes || []).filter(
     (note) => note.type === 'text' && note.body
   );
 
   [...materials, ...textNotes].forEach((note, index) => {
-    window.setTimeout(() => {
-      const link = document.createElement('a');
-      link.href = note.type === 'file'
-        ? note.fileData
-        : textDataUrl(note.body, 'text/plain');
-      link.download = note.type === 'file'
-        ? note.fileName || `material-${index + 1}`
-        : `${note.title || `apunte-${index + 1}`}.txt`;
-      link.rel = 'noopener';
-      document.body.append(link);
-      link.click();
-      link.remove();
+    window.setTimeout(async () => {
+      try {
+        if (note.type === 'file') {
+          await downloadNoteFile(note.id);
+          return;
+        }
+        const link = document.createElement('a');
+        link.href = textDataUrl(note.body, 'text/plain');
+        link.download = `${note.title || `apunte-${index + 1}`}.txt`;
+        link.rel = 'noopener';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } catch (error) {
+        alert(error.message);
+      }
     }, (index + 1) * 250);
   });
 
@@ -3017,8 +3021,9 @@ function exportMaterials() {
 function noteContentMarkup(note) {
   if (note.type === 'file') {
     const fileName = note.fileName || 'Archivo adjunto';
-    const fileLink = note.fileData
-      ? `<a class="note-file-link" href="${escapeHtml(note.fileData)}" download="${escapeHtml(fileName)}">${escapeHtml(fileName)} - Descargar</a>`
+    const fileUrl = materialFileUrl(note);
+    const fileLink = fileUrl
+      ? `<a class="note-file-link" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}">${escapeHtml(fileName)} - Descargar</a>`
       : escapeHtml(fileName);
     const editableContent = note.body
       ? `<div class="note-file-content">${escapeHtml(note.body)}</div>`
@@ -3038,11 +3043,34 @@ function noteContentMarkup(note) {
   return sanitizeRichText(note.body || '');
 }
 
-function downloadNoteFile(id) {
+async function downloadNoteFile(id) {
   const note = state.notes.find((item) => item.id === id);
 
-  if (!note?.fileData) {
+  if (!note?.fileData && !note?.storagePath) {
     throw new Error('No se encontró el archivo para exportar.');
+  }
+
+  if (note.storagePath) {
+    const response = await fetch(
+      `/api/material/${encodeURIComponent(id)}`,
+      { credentials: 'same-origin' }
+    );
+
+    if (!response.ok) {
+      throw new Error('No se pudo descargar el archivo.');
+    }
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const storageLink = document.createElement('a');
+    storageLink.href = objectUrl;
+    storageLink.download = note.fileName || 'archivo-mifacu';
+    storageLink.rel = 'noopener';
+    document.body.append(storageLink);
+    storageLink.click();
+    storageLink.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return;
   }
 
   const link = document.createElement('a');
@@ -4651,6 +4679,41 @@ function readFileAsDataUrl(file) {
   });
 }
 
+async function uploadMaterialFile(fileData, fileName, fileType) {
+  return api('/api/material/upload', {
+    method: 'POST',
+    body: JSON.stringify({
+      fileData,
+      fileName,
+      fileType
+    })
+  });
+}
+
+function materialFileUrl(note) {
+  if (!note) return '';
+
+  return note.storagePath
+    ? `/api/material/${encodeURIComponent(note.id)}`
+    : note.fileData || '';
+}
+
+async function materialFileDataUrl(note) {
+  if (!note?.storagePath) return note?.fileData || '';
+
+  const response = await fetch(
+    `/api/material/${encodeURIComponent(note.id)}`,
+    { credentials: 'same-origin' }
+  );
+
+  if (!response.ok) {
+    throw new Error('No se pudo leer el archivo guardado.');
+  }
+
+  const blob = await response.blob();
+  return readFileAsDataUrl(blob);
+}
+
 async function readWordContent(fileData) {
   const result = await api('/api/material/docx/read', {
     method: 'POST',
@@ -4776,8 +4839,9 @@ function openMaterialForm(noteId = null) {
     $('#material-folder').value =
       existing.folder || '';
 
-    if (wordMaterial && existing.fileData) {
-      readWordContent(existing.fileData)
+    if (wordMaterial && (existing.fileData || existing.storagePath)) {
+      materialFileDataUrl(existing)
+        .then(readWordContent)
         .then((text) => {
           const content = $('#material-content');
           if (content) content.value = text;
@@ -4842,8 +4906,9 @@ function openMaterialContentForm(noteId) {
     `
   );
 
-  if (wordMaterial && existing.fileData) {
-    readWordContent(existing.fileData)
+  if (wordMaterial && (existing.fileData || existing.storagePath)) {
+    materialFileDataUrl(existing)
+      .then(readWordContent)
       .then((text) => {
         const content = $('#material-content-only');
         if (content && !content.textContent.trim()) {
@@ -4852,6 +4917,19 @@ function openMaterialContentForm(noteId) {
       })
       .catch(() => {});
   }
+
+  if (editableText && !existing.body && existing.storagePath) {
+    materialFileDataUrl(existing)
+      .then((dataUrl) => decodeTextDataUrl(dataUrl))
+      .then((text) => {
+        const content = $('#material-content-only');
+        if (content && !content.textContent.trim()) {
+          content.innerHTML = plainTextToRichText(text);
+        }
+      })
+      .catch(() => {});
+  }
+
 }
 
 async function submitMaterialContent() {
@@ -4863,11 +4941,44 @@ async function submitMaterialContent() {
   if (!existing) return;
 
   if (isEditableWordMaterial(existing)) {
-    existing.fileData = await writeWordContent(plainContent);
+    const generatedFileData = await writeWordContent(plainContent);
+    const fileName = /\.docx$/i.test(String(existing.fileName || ''))
+      ? existing.fileName
+      : `${existing.title || 'material'}.docx`;
+    const uploaded = await uploadMaterialFile(
+      generatedFileData,
+      fileName,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+
+    existing.fileData = uploaded.storageEnabled
+      ? ''
+      : generatedFileData;
+    existing.storagePath = uploaded.storageEnabled
+      ? uploaded.storagePath
+      : '';
+    existing.fileName = uploaded.fileName || fileName;
     existing.fileType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    existing.fileSize = Math.round(existing.fileData.length * 0.75);
+    existing.fileSize = uploaded.fileSize || Math.round(generatedFileData.length * 0.75);
   } else if (isEditableTextMaterial(existing)) {
-    existing.fileData = textDataUrl(plainContent, existing.fileType || 'text/plain');
+    const generatedFileData = textDataUrl(
+      plainContent,
+      existing.fileType || 'text/plain'
+    );
+    const fileName = existing.fileName || `${existing.title || 'material'}.txt`;
+    const uploaded = await uploadMaterialFile(
+      generatedFileData,
+      fileName,
+      existing.fileType || 'text/plain'
+    );
+
+    existing.fileData = uploaded.storageEnabled
+      ? ''
+      : generatedFileData;
+    existing.storagePath = uploaded.storageEnabled
+      ? uploaded.storagePath
+      : '';
+    existing.fileName = uploaded.fileName || fileName;
     existing.fileSize = new Blob([plainContent]).size;
   }
 
@@ -5007,7 +5118,7 @@ async function submitMaterial() {
   const materialContent = '';
   const editingTextContent = false;
 
-  if (kind === 'file' && !file && !existing?.fileData) {
+  if (kind === 'file' && !file && !existing?.fileData && !existing?.storagePath) {
     throw new Error('Elegí un archivo para subir.');
   }
 
@@ -5027,7 +5138,9 @@ async function submitMaterial() {
 
   const complete = async (
     fileData = existing?.fileData || '',
-    fileType = ''
+    fileType = existing?.fileType || '',
+    storagePath = existing?.storagePath || '',
+    fileSize = existing?.fileSize || 0
   ) => {
     const nextFileData = editingTextContent
       ? textDataUrl(materialContent, existing.fileType || 'text/plain')
@@ -5047,13 +5160,14 @@ async function submitMaterial() {
         ? file?.name || existing?.fileName || ''
         : '',
       fileData: kind === 'file' ? nextFileData : '',
+      storagePath: kind === 'file' ? storagePath : '',
       fileType: kind === 'file'
         ? fileType || file?.type || existing?.fileType || ''
         : '',
       fileSize: kind === 'file'
         ? editingTextContent
           ? new Blob([materialContent]).size
-          : file?.size || existing?.fileSize || 0
+          : fileSize || file?.size || existing?.fileSize || 0
         : 0,
       tags: $('#material-tags').value
         .split(',')
@@ -5081,13 +5195,37 @@ async function submitMaterial() {
     return;
   }
 
-  if (!file && existing?.fileData) {
-    await complete(existing.fileData);
+  if (!file && (existing?.fileData || existing?.storagePath)) {
+    await complete(
+      existing.fileData || '',
+      existing.fileType || '',
+      existing.storagePath || '',
+      existing.fileSize || 0
+    );
     return;
   }
 
   const reader = new FileReader();
-  reader.onload = () => complete(reader.result);
+  reader.onload = async () => {
+    try {
+      const rawFileData = reader.result;
+      const uploaded = await uploadMaterialFile(
+        rawFileData,
+        file.name,
+        file.type
+      );
+
+      await complete(
+        uploaded.storageEnabled ? '' : rawFileData,
+        uploaded.fileType || file.type,
+        uploaded.storageEnabled ? uploaded.storagePath : '',
+        uploaded.fileSize || file.size
+      );
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+  reader.onerror = () => alert('No se pudo leer el archivo.');
   reader.readAsDataURL(file);
 }
 

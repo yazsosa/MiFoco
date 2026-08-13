@@ -11,6 +11,9 @@ backend/data-backup/
 backend/data-copia-*/
 !backend/data/.gitkeep
 
+# Copias locales de seguridad (no se publican)
+backups/
+
 # Archivos del sistema y logs
 .DS_Store
 Thumbs.db

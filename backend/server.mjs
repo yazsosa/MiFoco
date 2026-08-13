@@ -44,6 +44,13 @@ const SUPABASE_CONFIGURED = Boolean(
   SUPABASE_URL &&
   SUPABASE_SERVICE_ROLE_KEY
 );
+const SUPABASE_STORAGE_BUCKET = String(
+  process.env.SUPABASE_STORAGE_BUCKET || 'mifacu-private'
+).trim();
+const STORAGE_CONFIGURED = Boolean(
+  SUPABASE_CONFIGURED &&
+  SUPABASE_STORAGE_BUCKET
+);
 const SESSION_SECRET = String(
   process.env.SESSION_SECRET ||
   SUPABASE_SERVICE_ROLE_KEY ||
@@ -167,6 +174,33 @@ async function supabaseRequest(pathname, options = {}) {
   }
 
   return body;
+}
+
+async function supabaseStorageRequest(pathname, options = {}) {
+  if (!STORAGE_CONFIGURED) {
+    throw new Error('Supabase Storage no estÃ¡ configurado.');
+  }
+
+  const response = await fetch(
+    `${SUPABASE_URL}/storage/v1/${pathname}`,
+    {
+      ...options,
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        ...(options.headers || {})
+      }
+    }
+  );
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(
+      `Supabase Storage respondiÃ³ ${response.status}: ${detail || 'Error de almacenamiento.'}`
+    );
+  }
+
+  return response;
 }
 
 function userFromSupabaseRow(row) {
@@ -747,6 +781,129 @@ function bufferFromDataUrl(dataUrl = '') {
   } catch {
     return null;
   }
+}
+
+function storageObjectPath(userId, fileName = '') {
+  const safeName = String(fileName || 'archivo')
+    .normalize('NFKD')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120) || 'archivo';
+
+  return `${userId}/${randomUUID()}-${safeName}`;
+}
+
+async function ensureStorageBucket() {
+  if (!STORAGE_CONFIGURED) return;
+
+  try {
+    await supabaseStorageRequest('bucket', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: SUPABASE_STORAGE_BUCKET,
+        name: SUPABASE_STORAGE_BUCKET,
+        public: false,
+        file_size_limit: 10 * 1024 * 1024
+      })
+    });
+  } catch (error) {
+    // Si ya existe, Storage responde con conflicto. Cualquier otro error se
+    // informa, pero no impide que la aplicación arranque para conservar el
+    // funcionamiento de los materiales antiguos.
+    if (!String(error.message).includes('409')) {
+      console.warn('No se pudo preparar Supabase Storage:', error.message);
+    }
+  }
+}
+
+async function uploadStorageObject({ userId, fileData, fileName, fileType }) {
+  if (!STORAGE_CONFIGURED) return null;
+
+  const buffer = bufferFromDataUrl(fileData);
+  if (!buffer) throw new Error('No se pudo leer el archivo.');
+  if (buffer.length > 10 * 1024 * 1024) {
+    throw new Error('El archivo supera 10 MB.');
+  }
+
+  const objectPath = storageObjectPath(userId, fileName);
+  const encodedPath = objectPath
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+
+  await supabaseStorageRequest(
+    `object/${encodeURIComponent(SUPABASE_STORAGE_BUCKET)}/${encodedPath}`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': fileType || 'application/octet-stream',
+        'x-upsert': 'false'
+      },
+      body: buffer
+    }
+  );
+
+  return {
+    storagePath: objectPath,
+    fileName: String(fileName || 'archivo'),
+    fileType: String(fileType || 'application/octet-stream'),
+    fileSize: buffer.length
+  };
+}
+
+async function deleteStorageObject(storagePath) {
+  if (!STORAGE_CONFIGURED || !storagePath) return;
+
+  const encodedPath = String(storagePath)
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+
+  try {
+    await supabaseStorageRequest(
+      `object/${encodeURIComponent(SUPABASE_STORAGE_BUCKET)}/${encodedPath}`,
+      { method: 'DELETE' }
+    );
+  } catch (error) {
+    console.warn('No se pudo eliminar el archivo de Storage:', error.message);
+  }
+}
+
+async function storageFileResponse(storagePath) {
+  if (!STORAGE_CONFIGURED || !storagePath) return null;
+
+  const encodedPath = String(storagePath)
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+
+  const signResponse = await supabaseStorageRequest(
+    `object/sign/${encodeURIComponent(SUPABASE_STORAGE_BUCKET)}/${encodedPath}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expiresIn: 60 })
+    }
+  );
+  const signed = await signResponse.json();
+  const signedUrl = signed?.signedURL || signed?.signedUrl || '';
+
+  if (!signedUrl) throw new Error('No se pudo generar el enlace seguro.');
+
+  const absoluteUrl = signedUrl.startsWith('http')
+    ? signedUrl
+    : `${SUPABASE_URL}/storage/v1${signedUrl}`;
+  const response = await fetch(absoluteUrl);
+
+  if (!response.ok) {
+    throw new Error(`No se pudo descargar el archivo (${response.status}).`);
+  }
+
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get('content-type') || 'application/octet-stream'
+  };
 }
 
 function currentUser(req) {
@@ -1376,6 +1533,113 @@ const server = http.createServer(
       }
 
       if (
+        url.pathname === '/api/material/upload' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const body = await readBody(req);
+        const fileData = String(body.fileData || '');
+        const fileName = String(body.fileName || 'archivo');
+        const fileType = String(body.fileType || 'application/octet-stream');
+
+        if (!fileData) {
+          return sendJson(res, 400, {
+            error: 'No se recibió ningún archivo.'
+          });
+        }
+
+        let uploaded = null;
+
+        try {
+          uploaded = await uploadStorageObject({
+            userId: user.id,
+            fileData,
+            fileName,
+            fileType
+          });
+        } catch (error) {
+          console.warn(
+            'No se pudo guardar el archivo en Supabase Storage; se usará el respaldo compatible.',
+            error.message
+          );
+        }
+
+        return sendJson(res, 201, {
+          storageEnabled: Boolean(uploaded),
+          ...(uploaded || {
+            storagePath: '',
+            fileName,
+            fileType,
+            fileSize: bufferFromDataUrl(fileData)?.length || 0
+          })
+        });
+      }
+
+      if (
+        url.pathname.startsWith('/api/material/') &&
+        req.method === 'GET'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const materialId = decodeURIComponent(
+          url.pathname.slice('/api/material/'.length)
+        );
+        const current = stateFor(user.id);
+        const note = (current.notes || []).find(
+          (item) => item?.id === materialId
+        );
+
+        if (!note) {
+          return sendJson(res, 404, {
+            error: 'No se encontró el material.'
+          });
+        }
+
+        let file = null;
+
+        if (note.storagePath) {
+          if (!String(note.storagePath).startsWith(`${user.id}/`)) {
+            return sendJson(res, 403, {
+              error: 'No tenés permiso para acceder a este archivo.'
+            });
+          }
+
+          file = await storageFileResponse(note.storagePath);
+        } else if (note.fileData) {
+          const buffer = bufferFromDataUrl(note.fileData);
+          file = buffer
+            ? {
+                buffer,
+                contentType: note.fileType || 'application/octet-stream'
+              }
+            : null;
+        }
+
+        if (!file) {
+          return sendJson(res, 404, {
+            error: 'No se encontró el archivo.'
+          });
+        }
+
+        const safeFileName = String(note.fileName || 'archivo')
+          .replace(/[\r\n"\\]/g, '_');
+
+        res.writeHead(200, {
+          'content-type': file.contentType,
+          'content-length': file.buffer.length,
+          'content-disposition': `attachment; filename="${safeFileName}"`,
+          'cache-control': 'private, no-store'
+        });
+        res.end(file.buffer);
+        return;
+      }
+
+      if (
         url.pathname.startsWith('/api/material/') &&
         req.method === 'DELETE'
       ) {
@@ -1387,11 +1651,11 @@ const server = http.createServer(
           url.pathname.slice('/api/material/'.length)
         );
         const current = stateFor(user.id);
-        const materialExists = (current.notes || []).some(
+        const material = (current.notes || []).find(
           (note) => note?.id === materialId
         );
 
-        if (!materialExists) {
+        if (!material) {
           return sendJson(res, 404, {
             error: 'No se encontró el material.'
           });
@@ -1412,6 +1676,8 @@ const server = http.createServer(
         });
 
         await saveStates();
+
+        await deleteStorageObject(material.storagePath);
 
         return sendJson(
           res,
@@ -1590,11 +1856,12 @@ const server = http.createServer(
 );
 
 await loadStores();
+await ensureStorageBucket();
 
 server.listen(PORT, HOST, () => {
   console.log(
     `MiFacu listo en http://${HOST}:${PORT} · almacenamiento: ${
-      SUPABASE_CONFIGURED ? 'Supabase' : 'local'
+      STORAGE_CONFIGURED ? 'Supabase + Storage' : SUPABASE_CONFIGURED ? 'Supabase' : 'local'
     }`
   );
 });
