@@ -793,7 +793,11 @@ async function api(path, options = {}) {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
 
-    if (response.status === 401) {
+    // Las rutas de autenticación usan 401 para credenciales inválidas.
+    // Solo una ruta protegida debe cerrar la sesión del frontend.
+    const isAuthRoute = String(path).startsWith('/api/auth/');
+
+    if (response.status === 401 && !isAuthRoute) {
       user = null;
       state = null;
       showAuth('login');
