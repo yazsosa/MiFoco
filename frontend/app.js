@@ -3109,6 +3109,39 @@ async function askAssistant(action) {
   }
 }
 
+async function askProjectDescription() {
+  const title = $('#project-title')?.value.trim();
+  const technologies = $('#project-technologies')?.value.trim();
+  const repository = $('#project-repository')?.value.trim();
+  const demo = $('#project-demo')?.value.trim();
+
+  if (!title) {
+    throw new Error('Escribí un nombre para el proyecto antes de generar la descripción.');
+  }
+
+  const details = [
+    `Nombre: ${title}`,
+    technologies ? `Tecnologías: ${technologies}` : '',
+    repository ? `Repositorio: ${repository}` : '',
+    demo ? `Demo: ${demo}` : ''
+  ].filter(Boolean).join('\n');
+
+  const result = await api('/api/assistant', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'project-description',
+      title,
+      text: details
+    })
+  });
+
+  const description = $('#project-description');
+  if (description) {
+    description.value = result.output || '';
+    description.focus();
+  }
+}
+
 async function copyAssistantResult() {
   const text = $('#assistant-result-content')?.textContent || '';
   if (!text) return;
@@ -3402,6 +3435,7 @@ function openProjectForm(id = null) {
 
         <div class="field">
           <label for="project-description">Descripción</label>
+          <button type="button" class="button ai-project-button" data-action="generate-project-description">Generar descripción con IA</button>
           <textarea
             class="textarea"
             id="project-description"
@@ -5862,6 +5896,11 @@ document.addEventListener(
         const select = $('#assistant-note');
         if (select) select.value = button.dataset.id || '';
         $('#assistant-result')?.classList.add('hidden');
+        return;
+      }
+
+      if (action === 'generate-project-description') {
+        await askProjectDescription();
         return;
       }
 
