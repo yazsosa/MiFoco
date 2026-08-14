@@ -11,3 +11,9 @@ create index if not exists mifacu_push_subscriptions_user_id_idx
   on public.mifacu_push_subscriptions(user_id);
 
 alter table public.mifacu_push_subscriptions enable row level security;
+
+revoke all on public.mifacu_push_subscriptions from anon, authenticated;
+
+grant select, insert, update, delete
+  on public.mifacu_push_subscriptions
+  to service_role;
