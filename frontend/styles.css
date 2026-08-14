@@ -519,6 +519,62 @@ img {
   max-width: 980px;
 }
 
+.assistant-search {
+  margin-bottom: 12px;
+}
+
+.assistant-search-results {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 22px;
+}
+
+.assistant-search-result {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.assistant-search-result:hover,
+.assistant-search-result:focus-visible {
+  border-color: var(--ink);
+  outline: none;
+}
+
+.assistant-search-result span {
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+}
+
+.assistant-search-result small,
+.assistant-search-result em,
+.assistant-search-hint,
+.assistant-search-empty {
+  color: var(--gray-6);
+  font-size: 13px;
+  font-style: normal;
+}
+
+.assistant-search-result em {
+  flex: 1;
+  line-height: 1.45;
+}
+
+.assistant-search-hint,
+.assistant-search-empty {
+  padding: 3px 0 8px;
+}
+
 .assistant-actions {
   display: flex;
   flex-wrap: wrap;

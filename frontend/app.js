@@ -2976,16 +2976,76 @@ const ASSISTANT_ACTION_LABELS = {
   adapt: 'Guía de estudio'
 };
 
+function assistantNotes() {
+  return (state?.notes || []).filter((note) => {
+    const text = String(note.body || '').trim();
+    return note.type !== 'link' && (text || note.fileData || note.storagePath);
+  });
+}
+
+function assistantSearchText(note) {
+  return [
+    note.title,
+    note.body,
+    note.fileName,
+    note.folder,
+    subjectName(note.subjectId),
+    ...(note.tags || [])
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
+function assistantSearchSnippet(note, query) {
+  const source = String(
+    note.body || note.title || note.fileName || 'Material sin texto'
+  ).replace(/\s+/g, ' ').trim();
+
+  if (!query) return source.slice(0, 150);
+
+  const index = source.toLowerCase().indexOf(query);
+  if (index < 0) return source.slice(0, 150);
+
+  const start = Math.max(0, index - 55);
+  const end = Math.min(source.length, index + query.length + 95);
+  return `${start > 0 ? '…' : ''}${source.slice(start, end)}${end < source.length ? '…' : ''}`;
+}
+
+function renderAssistantSearch() {
+  const container = $('#assistant-search-results');
+  if (!container || !state) return;
+
+  const query = ($('#assistant-search')?.value || '').trim().toLowerCase();
+  if (!query) {
+    container.innerHTML = '<div class="assistant-search-hint">Escribí algo para buscar en tus apuntes.</div>';
+    return;
+  }
+
+  const matches = assistantNotes()
+    .filter((note) => assistantSearchText(note).includes(query))
+    .slice(0, 12);
+
+  container.innerHTML = matches.length
+    ? matches.map((note) => `
+        <button class="assistant-search-result" type="button" data-action="assistant-select-note" data-id="${escapeHtml(note.id)}">
+          <span>
+            <strong>${escapeHtml(note.title || note.fileName || 'Apunte sin título')}</strong>
+            <small>${escapeHtml(`${subjectName(note.subjectId)}${note.folder ? ` · ${note.folder}` : ''}`)}</small>
+          </span>
+          <em>${escapeHtml(assistantSearchSnippet(note, query))}</em>
+        </button>
+      `).join('')
+    : '<div class="assistant-search-empty">No encontramos apuntes que coincidan con la búsqueda.</div>';
+}
+
 function renderAssistant() {
   const select = $('#assistant-note');
 
   if (!select || !state) return;
 
   const previous = select.value;
-  const notes = (state.notes || []).filter((note) => {
-    const text = String(note.body || '').trim();
-    return note.type !== 'link' && (text || note.fileData || note.storagePath);
-  });
+  const notes = assistantNotes();
 
   select.innerHTML = '<option value="">Elegí un apunte</option>' +
     notes.map((note) => `
@@ -2997,6 +3057,8 @@ function renderAssistant() {
   if (notes.some((note) => note.id === previous)) {
     select.value = previous;
   }
+
+  renderAssistantSearch();
 }
 
 function assistantNote() {
@@ -5734,6 +5796,13 @@ document.addEventListener(
         await downloadNoteFile(button.dataset.id);
       }
 
+      if (action === 'assistant-select-note') {
+        const select = $('#assistant-note');
+        if (select) select.value = button.dataset.id || '';
+        $('#assistant-result')?.classList.add('hidden');
+        return;
+      }
+
       if (action.startsWith('assistant-')) {
         const assistantAction = action.replace('assistant-', '');
 
@@ -5976,7 +6045,7 @@ document.addEventListener(
   (event) => {
     if (
       event.target.matches(
-        '#subject-search, #note-search, #project-search'
+        '#subject-search, #note-search, #project-search, #assistant-search'
       )
     ) {
       renderAll();
