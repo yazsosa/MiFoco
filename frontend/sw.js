@@ -1,13 +1,16 @@
 // Cambiar el nombre de la caché obliga al navegador a instalar la versión
 // nueva después de cada publicación. Así no queda atrapado en una versión
 // anterior de la interfaz.
-const CACHE_NAME = 'mifacu-shell-v7';
+const CACHE_NAME = 'mifacu-shell-v8';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
   '/icon.svg'
 ];
 
@@ -73,8 +76,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
       tag: String(payload.tag || 'mifacu-recordatorios').slice(0, 80),
       data: { url }
     })

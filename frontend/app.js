@@ -4078,6 +4078,22 @@ function setupInstallPrompt() {
 
 async function installApp() {
   if (!deferredInstallPrompt) {
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const isAndroid = /Android/i.test(navigator.userAgent);
+
+    if (isIos) {
+      alert(
+        'En iPhone: abr\u00ed MiFacu en Safari, toc\u00e1 Compartir y eleg\u00ed \u00abAgregar a Inicio\u00bb.'
+      );
+      return;
+    }
+
+    if (isAndroid) {
+      alert(
+        'En Android: abr\u00ed el men\u00fa de Chrome y eleg\u00ed \u00abInstalar aplicaci\u00f3n\u00bb o \u00abAgregar a pantalla principal\u00bb.'
+      );
+      return;
+    }
     alert('En el navegador, abrí el menú y elegí «Instalar MiFacu» o «Agregar a pantalla de inicio».');
     return;
   }
