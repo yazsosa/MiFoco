@@ -233,6 +233,7 @@ const PAGE_NAMES = new Set([
   'partials',
   'schedule',
   'notes',
+  'assistant',
   'projects',
   'stats',
   'settings',
@@ -1901,6 +1902,7 @@ function navigate(page, { updateUrl = true } = {}) {
       partials: 'Parciales',
       schedule: 'Horario semanal',
       notes: 'Apuntes',
+      assistant: 'Asistente de apuntes',
       projects: 'Proyectos',
       stats: 'Estadísticas',
       settings: 'Configuración',
@@ -2466,6 +2468,7 @@ function renderAll() {
   renderPartials();
   renderSchedule();
   renderNotes();
+  renderAssistant();
   renderProjects();
   renderStats();
   renderSettings();
@@ -2963,6 +2966,92 @@ function renderNotes() {
         </section>
       `).join('')
     : '<div class="empty">Todavía no hay apuntes.</div>';
+}
+
+const ASSISTANT_ACTION_LABELS = {
+  summarize: 'Resumen',
+  explain: 'Explicación',
+  questions: 'Preguntas de estudio',
+  flashcards: 'Tarjetas de estudio',
+  adapt: 'Guía de estudio'
+};
+
+function renderAssistant() {
+  const select = $('#assistant-note');
+
+  if (!select || !state) return;
+
+  const previous = select.value;
+  const notes = (state.notes || []).filter((note) => {
+    const text = String(note.body || '').trim();
+    return note.type !== 'link' && (text || note.fileData || note.storagePath);
+  });
+
+  select.innerHTML = '<option value="">Elegí un apunte</option>' +
+    notes.map((note) => `
+      <option value="${escapeHtml(note.id)}">${escapeHtml(
+        `${note.title || 'Sin título'}${note.subjectId ? ` · ${subjectName(note.subjectId)}` : ''}`
+      )}</option>
+    `).join('');
+
+  if (notes.some((note) => note.id === previous)) {
+    select.value = previous;
+  }
+}
+
+function assistantNote() {
+  const id = $('#assistant-note')?.value;
+  return (state?.notes || []).find((note) => note.id === id) || null;
+}
+
+async function askAssistant(action) {
+  const note = assistantNote();
+
+  if (!note) {
+    throw new Error('Elegí un apunte antes de usar el asistente.');
+  }
+
+  let text = String(note.body || '').trim();
+
+  if (!text && (note.fileData || note.storagePath)) {
+    const dataUrl = await materialFileDataUrl(note);
+    if (isEditableTextMaterial(note)) {
+      text = decodeTextDataUrl(dataUrl);
+    } else if (isEditableWordMaterial(note)) {
+      text = await readWordContent(dataUrl);
+    }
+  }
+
+  if (!text) {
+    throw new Error('Ese material todavía no tiene contenido de texto para analizar.');
+  }
+
+  const result = await api('/api/assistant', {
+    method: 'POST',
+    body: JSON.stringify({
+      action,
+      title: note.title || '',
+      text
+    })
+  });
+
+  const resultBox = $('#assistant-result');
+  const resultContent = $('#assistant-result-content');
+  const resultTitle = $('#assistant-result-title');
+
+  if (resultBox && resultContent && resultTitle) {
+    resultTitle.textContent = ASSISTANT_ACTION_LABELS[action] || 'Resultado';
+    resultContent.textContent = result.output || '';
+    resultBox.classList.remove('hidden');
+  }
+}
+
+async function copyAssistantResult() {
+  const text = $('#assistant-result-content')?.textContent || '';
+  if (!text) return;
+
+  await navigator.clipboard.writeText(text);
+  alert('Resultado copiado.');
 }
 
 function materialUnitOptions() {
@@ -5642,7 +5731,17 @@ document.addEventListener(
       }
 
       if (action === 'download-note') {
-        downloadNoteFile(button.dataset.id);
+        await downloadNoteFile(button.dataset.id);
+      }
+
+      if (action.startsWith('assistant-')) {
+        const assistantAction = action.replace('assistant-', '');
+
+        if (assistantAction === 'copy') {
+          await copyAssistantResult();
+        } else {
+          await askAssistant(assistantAction);
+        }
       }
 
       if (action === 'export-materials') {

@@ -40,6 +40,11 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `GET /api/state`
 - `PUT /api/state`
 - `POST /api/reset`
+- `POST /api/assistant` (opcional, requiere `OPENAI_API_KEY`)
+
+### Asistente de apuntes
+
+La sección opcional de Asistente de apuntes permite resumir, explicar, crear preguntas, crear tarjetas y preparar una guía de estudio. Para activarla, configurá `OPENAI_API_KEY` como variable privada en Render. La clave nunca se envía al navegador. Si no se configura, el resto de la aplicación continúa funcionando y solo el asistente queda deshabilitado.
 
 La API ya protege el estado y el perfil con sesión. La interfaz usa una estética blanco/gris, menú superior con submenús, perfil con foto, calendario mensual con navegación entre meses y avisos desde 14 días antes hasta el día del evento. Los avisos del navegador se revisan al abrir MiFacu y cada minuto mientras la aplicación está abierta; las notificaciones con la aplicación cerrada requieren integrar Web Push y un servicio de entrega en la siguiente etapa.
 

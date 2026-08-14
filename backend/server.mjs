@@ -61,6 +61,10 @@ const APP_URL = String(process.env.APP_URL || '').replace(/\/$/, '');
 const BREVO_API_KEY = String(process.env.BREVO_API_KEY || '');
 const BREVO_FROM_EMAIL = String(process.env.BREVO_FROM_EMAIL || '');
 const BREVO_FROM_NAME = String(process.env.BREVO_FROM_NAME || 'MiFacu');
+const OPENAI_API_KEY = String(process.env.OPENAI_API_KEY || '').trim();
+const OPENAI_MODEL = String(
+  process.env.OPENAI_MODEL || 'gpt-4.1-mini'
+).trim();
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
 const SESSION_COOKIE_SECURE = IS_PRODUCTION;
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
@@ -906,6 +910,103 @@ async function storageFileResponse(storagePath) {
   };
 }
 
+const ASSISTANT_ACTIONS = new Set([
+  'summarize',
+  'explain',
+  'questions',
+  'flashcards',
+  'adapt'
+]);
+
+function assistantInstruction(action) {
+  return {
+    summarize:
+      'Resumí el apunte en español con títulos breves y viñetas. Conservá definiciones, fechas, fórmulas y ejemplos importantes. No inventes información.',
+    explain:
+      'Explicá el apunte en español como si ayudaras a una estudiante que recién está aprendiendo. Usá ejemplos sencillos y aclarà los conceptos difíciles. No inventes información.',
+    questions:
+      'Creá diez preguntas de estudio en español sobre el apunte y debajo de cada una escribí una respuesta breve basada únicamente en el texto.',
+    flashcards:
+      'Creá tarjetas de estudio en español con el formato "Pregunta — Respuesta". Priorizá los conceptos que más probablemente se evalúen.',
+    adapt:
+      'Convertí el contenido en una guía de estudio clara en español, con objetivos, conceptos clave, pasos para repasar y una autoevaluación final. No inventes información.'
+  }[action];
+}
+
+function responseText(payload) {
+  if (typeof payload?.output_text === 'string' && payload.output_text.trim()) {
+    return payload.output_text.trim();
+  }
+
+  return (payload?.output || [])
+    .flatMap((item) => item?.content || [])
+    .filter((item) => item?.type === 'output_text' && item.text)
+    .map((item) => item.text)
+    .join('\n')
+    .trim();
+}
+
+async function runAssistant({ action, title, text }) {
+  if (!OPENAI_API_KEY) {
+    const error = new Error(
+      'El asistente todavía no está configurado. Agregá OPENAI_API_KEY en Render para activarlo.'
+    );
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const response = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${OPENAI_API_KEY}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      model: OPENAI_MODEL,
+      store: false,
+      input: [
+        {
+          role: 'system',
+          content: [
+            {
+              type: 'input_text',
+              text: 'Sos el asistente académico de MiFacu. Respondé siempre en español, de forma clara y útil. Trabajá únicamente con el contenido proporcionado y avisá si falta información.'
+            }
+          ]
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: `${assistantInstruction(action)}\n\nTítulo: ${title || 'Sin título'}\n\nApunte:\n${text}`
+            }
+          ]
+        }
+      ]
+    })
+  });
+
+  const payload = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const detail = payload?.error?.message || 'No se pudo consultar el asistente.';
+    const error = new Error(`El asistente no está disponible: ${detail}`);
+    error.statusCode = 502;
+    throw error;
+  }
+
+  const output = responseText(payload);
+
+  if (!output) {
+    const error = new Error('El asistente no devolvió una respuesta.');
+    error.statusCode = 502;
+    throw error;
+  }
+
+  return output;
+}
+
 function currentUser(req) {
   const cookie = cookieValue(req, 'mifacu_sid') || '';
   const session = sessions.get(cookie);
@@ -1498,6 +1599,45 @@ const server = http.createServer(
               clone(stateFor(user.id))
             )
           : undefined;
+      }
+
+      if (
+        url.pathname === '/api/assistant' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+
+        if (!user) return;
+
+        const body = await readBody(req);
+        const action = String(body.action || '').trim();
+        const title = String(body.title || '').trim().slice(0, 240);
+        const text = String(body.text || '').trim();
+
+        if (!ASSISTANT_ACTIONS.has(action)) {
+          return sendJson(res, 400, {
+            error: 'Elegí una acción válida para el asistente.'
+          });
+        }
+
+        if (!text) {
+          return sendJson(res, 400, {
+            error: 'Seleccioná un apunte que tenga contenido.'
+          });
+        }
+
+        if (text.length > 60000) {
+          return sendJson(res, 413, {
+            error: 'El apunte es demasiado largo. Probá con una parte más breve.'
+          });
+        }
+
+        const output = await runAssistant({ action, title, text });
+
+        return sendJson(res, 200, {
+          action,
+          output
+        });
       }
 
       if (
