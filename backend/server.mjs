@@ -787,6 +787,36 @@ function bufferFromDataUrl(dataUrl = '') {
   }
 }
 
+function fileDownloadHeaders(file, fileName) {
+  const originalName = Array.from(String(fileName || 'archivo'))
+    .slice(0, 180)
+    .join('')
+    .replace(/[\u0000-\u001f\u007f]/g, '_');
+  const fallbackName = originalName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_') ||
+    'archivo';
+  const rawContentType = String(file.contentType || '').trim();
+  const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;\s*[a-z0-9!#$&^_.+-]+=[a-z0-9!#$&^_.+-]+)*$/i.test(
+    rawContentType
+  )
+    ? rawContentType
+    : 'application/octet-stream';
+  const encodedName = encodeURIComponent(originalName || fallbackName)
+    .replace(/['()*]/g, (character) =>
+      `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+
+  return {
+    'content-type': contentType,
+    'content-length': file.buffer.length,
+    'content-disposition': `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
+    'cache-control': 'private, no-store'
+  };
+}
+
 function storageObjectPath(userId, fileName = '') {
   const safeName = String(fileName || 'archivo')
     .normalize('NFKD')
@@ -1140,6 +1170,32 @@ function sharedPayload(state, share) {
 
   const career = careerForShare(study.career);
 
+  if (share.kind === 'material') {
+    const note = (study.notes || []).find(
+      (item) => item?.id === share.noteId
+    );
+
+    if (!note) return null;
+
+    const subject = (study.subjects || []).find(
+      (item) => item?.id === note.subjectId
+    );
+
+    return {
+      kind: 'material',
+      title: note.title || note.fileName || 'Material compartido',
+      career,
+      subjectName: subject?.name || 'Sin materia',
+      folder: note.folder || '',
+      tags: Array.isArray(note.tags) ? note.tags : [],
+      body: note.body || '',
+      noteType: note.type || 'text',
+      fileName: note.fileName || '',
+      fileType: note.fileType || '',
+      hasFile: Boolean(note.fileData || note.storagePath)
+    };
+  }
+
   if (share.kind === 'plan') {
     return {
       kind: 'plan',
@@ -1174,6 +1230,37 @@ function sharedPayload(state, share) {
   };
 }
 
+function findSharedMaterial(token) {
+  for (const [userId, currentState] of Object.entries(userStates)) {
+    if (userId === '__legacy__') continue;
+
+    const state = normalizeState(currentState);
+    for (const study of state.studyPlans || []) {
+      const share = Array.isArray(study.shares)
+        ? study.shares.find(
+            (item) => item?.token === token && item.kind === 'material'
+          )
+        : null;
+
+      if (!share) continue;
+
+      const note = (study.notes || []).find(
+        (item) => item?.id === share.noteId
+      );
+
+      if (!note) continue;
+      if (
+        note.storagePath &&
+        !String(note.storagePath).startsWith(`${userId}/`)
+      ) continue;
+
+      return { userId, note };
+    }
+  }
+
+  return null;
+}
+
 function findPublicShare(token) {
   for (const [userId, currentState] of Object.entries(userStates)) {
     if (userId === '__legacy__') {
@@ -1186,7 +1273,7 @@ function findPublicShare(token) {
         ? study.shares.find((item) => item?.token === token)
         : null;
 
-      if (!share || !['plan', 'schedule'].includes(share.kind)) continue;
+      if (!share || !['plan', 'schedule', 'material'].includes(share.kind)) continue;
 
       const payload = sharedPayload(state, share);
 
@@ -1766,15 +1853,7 @@ const server = http.createServer(
           });
         }
 
-        const safeFileName = String(note.fileName || 'archivo')
-          .replace(/[\r\n"\\]/g, '_');
-
-        res.writeHead(200, {
-          'content-type': file.contentType,
-          'content-length': file.buffer.length,
-          'content-disposition': `attachment; filename="${safeFileName}"`,
-          'cache-control': 'private, no-store'
-        });
+        res.writeHead(200, fileDownloadHeaders(file, note.fileName));
         res.end(file.buffer);
         return;
       }
@@ -1897,6 +1976,47 @@ const server = http.createServer(
       }
 
       if (
+        /^\/api\/share\/[^/]+\/file$/.test(url.pathname) &&
+        req.method === 'GET'
+      ) {
+        const token = decodeURIComponent(
+          url.pathname.slice('/api/share/'.length, -'/file'.length)
+        );
+        const shared = findSharedMaterial(token);
+
+        if (!shared) {
+          return sendJson(res, 404, {
+            error: 'El archivo compartido no existe o ya no está disponible.'
+          });
+        }
+
+        const note = shared.note;
+        let file = null;
+
+        if (note.storagePath) {
+          file = await storageFileResponse(note.storagePath);
+        } else if (note.fileData) {
+          const buffer = bufferFromDataUrl(note.fileData);
+          file = buffer
+            ? {
+                buffer,
+                contentType: note.fileType || 'application/octet-stream'
+              }
+            : null;
+        }
+
+        if (!file) {
+          return sendJson(res, 404, {
+            error: 'El archivo compartido no está disponible.'
+          });
+        }
+
+        res.writeHead(200, fileDownloadHeaders(file, note.fileName));
+        res.end(file.buffer);
+        return;
+      }
+
+      if (
         url.pathname.startsWith('/api/share/') &&
         req.method === 'GET'
       ) {
@@ -1925,9 +2045,9 @@ const server = http.createServer(
         const body = await readBody(req);
         const kind = String(body.kind || '');
 
-        if (!['plan', 'schedule'].includes(kind)) {
+        if (!['plan', 'schedule', 'material'].includes(kind)) {
           return sendJson(res, 400, {
-            error: 'Elegí si querés compartir el plan o el horario.'
+            error: 'Elegí si querés compartir el plan, el horario o un material.'
           });
         }
 
@@ -1944,11 +2064,23 @@ const server = http.createServer(
           });
         }
 
+        const noteId = String(body.noteId || '');
+        const note = kind === 'material'
+          ? (study.notes || []).find((item) => item?.id === noteId)
+          : null;
+
+        if (kind === 'material' && !note) {
+          return sendJson(res, 400, {
+            error: 'No se encontró el material para compartir.'
+          });
+        }
+
         const share = {
           token: randomBytes(24).toString('base64url'),
           kind,
           studyId: study.id,
-          createdAt: new Date().toISOString()
+          createdAt: new Date().toISOString(),
+          ...(kind === 'material' ? { noteId } : {})
         };
 
         study.shares = Array.isArray(study.shares)

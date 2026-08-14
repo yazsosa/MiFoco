@@ -2401,6 +2401,31 @@ dialog::backdrop {
   flex: 1 1 240px;
 }
 
+.shared-material-tags {
+  margin: 14px 0;
+}
+
+.shared-material-body {
+  max-height: 560px;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--ink);
+  line-height: 1.65;
+  white-space: normal;
+}
+
+.shared-material-body p {
+  margin: 0 0 9px;
+}
+
+.shared-material-download {
+  display: inline-block;
+  margin-top: 16px;
+}
+
 @media (max-width: 760px) {
   .shared-view {
     padding: 20px 12px 32px;

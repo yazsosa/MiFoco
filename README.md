@@ -40,7 +40,14 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `GET /api/state`
 - `PUT /api/state`
 - `POST /api/reset`
+- `GET /api/share/:token`
+- `GET /api/share/:token/file`
+- `POST /api/share`
 - `POST /api/assistant` (opcional, requiere `OPENAI_API_KEY`)
+
+### Contenido compartido
+
+Desde MiFacu se puede compartir un plan de estudios, un horario o un material mediante un enlace de solo lectura. Los materiales compartidos conservan la materia, la unidad, las etiquetas, el contenido editable y el archivo adjunto, si existe. Quien recibe el enlace puede guardarlo como una copia independiente dentro de su estudio activo; los cambios posteriores de una cuenta no modifican la copia de la otra.
 
 ### Asistente de apuntes
 

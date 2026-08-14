@@ -340,6 +340,10 @@ function renderSharedView(shared) {
     ? shared.schedule
     : [];
 
+  const sharedFileUrl = shared.hasFile && shared.token
+    ? `/api/share/${encodeURIComponent(shared.token)}/file`
+    : '';
+
   sharedPayloadForImport = shared;
 
   const content = shared.kind === 'plan'
@@ -384,6 +388,28 @@ function renderSharedView(shared) {
             </tbody>
           </table>
         </div>
+      </section>
+    `
+    : shared.kind === 'material'
+    ? `
+      <section class="shared-card">
+        <div class="shared-card-head">
+          <div>
+            <p class="eyebrow">Material compartido</p>
+            <h2>${escapeHtml(shared.title || 'Material')}</h2>
+            <p class="muted">${escapeHtml(`${shared.subjectName || 'Sin materia'}${shared.folder ? ` · ${shared.folder}` : ''}`)}</p>
+          </div>
+          <span class="shared-badge">Solo lectura</span>
+        </div>
+        <div class="shared-import-actions">
+          <button class="button primary" type="button" data-action="save-shared">
+            Guardar en mi MiFacu
+          </button>
+          <small id="shared-import-status" class="muted">Se guardará como un apunte independiente, sin datos ni notas de la otra persona.</small>
+        </div>
+        ${(shared.tags || []).length ? `<div class="project-tags shared-material-tags">${shared.tags.map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
+        ${shared.body ? `<div class="shared-material-body">${sanitizeRichText(shared.body)}</div>` : '<p class="muted">Este material no tiene contenido editable.</p>'}
+        ${sharedFileUrl ? `<a class="button shared-material-download" href="${escapeHtml(sharedFileUrl)}">Descargar archivo${shared.fileName ? `: ${escapeHtml(shared.fileName)}` : ''}</a>` : ''}
       </section>
     `
     : `
@@ -451,6 +477,7 @@ async function bootShared(token) {
 
   try {
     const shared = await api(`/api/share/${encodeURIComponent(token)}`);
+    shared.token = token;
     renderSharedView(shared);
   } catch (error) {
     renderSharedError(error.message);
@@ -554,6 +581,63 @@ async function importSharedPayload(shared) {
     });
   }
 
+  if (shared.kind === 'material') {
+    const subjectId = shared.subjectName
+      ? importedSubjectId({ name: shared.subjectName })
+      : '';
+    const title = String(shared.title || 'Material compartido').trim();
+    const duplicate = state.notes.some((note) =>
+      String(note.title || '').trim().toLowerCase() === title.toLowerCase() &&
+      String(note.folder || '') === String(shared.folder || '') &&
+      String(note.subjectId || '') === String(subjectId || '')
+    );
+
+    if (!duplicate) {
+      let fileFields = {};
+
+      if (shared.hasFile && shared.token) {
+        const response = await fetch(
+          `/api/share/${encodeURIComponent(shared.token)}/file`
+        );
+
+        if (!response.ok) {
+          const errorBody = await response.json().catch(() => ({}));
+          throw new Error(
+            errorBody.error || 'No se pudo descargar el archivo compartido.'
+          );
+        }
+
+        const blob = await response.blob();
+        const fileData = await readFileAsDataUrl(blob);
+        const uploaded = await uploadMaterialFile(
+          fileData,
+          shared.fileName || 'material-compartido',
+          shared.fileType || blob.type || 'application/octet-stream'
+        );
+
+        fileFields = {
+          fileData: uploaded.storagePath ? '' : fileData,
+          storagePath: uploaded.storagePath || '',
+          fileName: uploaded.fileName || shared.fileName || 'material-compartido',
+          fileType: uploaded.fileType || shared.fileType || blob.type || 'application/octet-stream',
+          fileSize: uploaded.fileSize || blob.size
+        };
+      }
+
+      state.notes.unshift({
+        id: `note-${crypto.randomUUID()}`,
+        type: shared.noteType === 'link' ? 'link' : shared.hasFile ? 'file' : 'text',
+        title,
+        subjectId,
+        folder: shared.folder || '',
+        tags: Array.isArray(shared.tags) ? shared.tags : [],
+        body: shared.body || '',
+        ...fileFields,
+        updatedAt: new Date().toISOString()
+      });
+    }
+  }
+
   await save();
   renderAll();
 }
@@ -590,7 +674,13 @@ async function consumePendingSharedPayload() {
   try {
     const shared = JSON.parse(raw);
     await importSharedPayload(shared);
-    navigate(shared.kind === 'schedule' ? 'schedule' : 'plan');
+    navigate(
+      shared.kind === 'schedule'
+        ? 'schedule'
+        : shared.kind === 'material'
+        ? 'notes'
+        : 'plan'
+    );
   } catch (error) {
     alert(`No se pudo guardar el contenido compartido: ${error.message}`);
   }
@@ -619,6 +709,35 @@ async function createShare(kind) {
         <button class="button" type="button" data-action="copy-share-link">Copiar</button>
       </div>
       <small class="muted">Solo incluye la estructura del plan: materias, códigos, docentes, año y período. No incluye notas, estados, parciales, apuntes, proyectos ni datos de acceso.</small>
+    `
+  );
+}
+
+async function createMaterialShare(noteId) {
+  const note = state.notes.find((item) => item.id === noteId);
+
+  if (!note) return;
+
+  const result = await api('/api/share', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'material',
+      noteId,
+      studyId: state.activeStudyId
+    })
+  });
+
+  const link = new URL(result.path, window.location.origin).href;
+
+  openDialog(
+    'Compartir material',
+    `
+      <p class="muted">Cualquiera que tenga este enlace podrá leer el material, pero no podrá modificar tu cuenta ni tus apuntes.</p>
+      <div class="share-link-row">
+        <input class="input" id="share-link" readonly value="${escapeHtml(link)}">
+        <button class="button" type="button" data-action="copy-share-link">Copiar</button>
+      </div>
+      <small class="muted">Se comparte únicamente este material, su unidad, etiquetas y, si tiene, el archivo adjunto.</small>
     `
   );
 }
@@ -2938,6 +3057,7 @@ function renderNotes() {
           <button class="text-button" data-action="edit-note" data-id="${note.id}">Editar información</button>
           ${note.type !== 'link' ? `<button class="text-button" data-action="edit-content" data-id="${note.id}">Editar contenido</button>` : ''}
           ${note.type === 'file' && (note.fileData || note.storagePath) ? `<button class="text-button" data-action="download-note" data-id="${note.id}">Descargar archivo</button>` : ''}
+          <button class="text-button" data-action="share-note" data-id="${note.id}">Compartir</button>
           <button class="text-button" data-action="delete-note" data-id="${note.id}">Eliminar</button>
         </div>
       </div>
@@ -5783,6 +5903,10 @@ document.addEventListener(
 
       if (action === 'share-schedule') {
         await createShare('schedule');
+      }
+
+      if (action === 'share-note') {
+        await createMaterialShare(button.dataset.id);
       }
 
       if (action === 'copy-share-link') {
