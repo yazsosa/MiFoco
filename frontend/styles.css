@@ -2426,6 +2426,58 @@ dialog::backdrop {
   margin-top: 16px;
 }
 
+.shared-links-list {
+  display: grid;
+  gap: 12px;
+}
+
+.shared-link-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.shared-link-item.is-expired {
+  background: var(--soft);
+  opacity: 0.82;
+}
+
+.shared-link-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shared-link-copy strong {
+  overflow-wrap: anywhere;
+}
+
+.shared-link-copy small {
+  color: var(--muted);
+}
+
+.shared-link-kind,
+.shared-link-status {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.shared-link-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 @media (max-width: 760px) {
   .shared-view {
     padding: 20px 12px 32px;
@@ -2447,5 +2499,14 @@ dialog::backdrop {
   .share-link-row {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .shared-link-item {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .shared-link-actions {
+    justify-content: flex-start;
   }
 }

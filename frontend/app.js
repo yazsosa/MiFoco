@@ -217,6 +217,7 @@ let pushSubscriptionActive = false;
 let pushStatusLoading = false;
 let pushStatusError = '';
 let sharedPayloadForImport = null;
+let shareDraft = null;
 let passwordResetToken = '';
 let pomodoroTimer = null;
 let pomodoroAudioContext = null;
@@ -469,7 +470,7 @@ function renderSharedView(shared) {
         <strong>MiFacu</strong>
       </div>
       ${content}
-      <p class="shared-footnote">Este contenido fue compartido como solo lectura.</p>
+      <p class="shared-footnote">Este contenido fue compartido como solo lectura.${shared.expiresAt ? ` Disponible hasta el ${escapeHtml(formatShareDate(shared.expiresAt))}.` : ''}</p>
     </div>
   `;
 }
@@ -768,6 +769,232 @@ async function copyShareLink() {
       button.textContent = 'Copiar';
     }, 1800);
   }
+}
+
+function shareKindLabel(kind) {
+  return {
+    plan: 'Plan de estudios',
+    schedule: 'Horario semanal',
+    material: 'Material'
+  }[kind] || 'Contenido';
+}
+
+function formatShareDate(value) {
+  const date = new Date(value);
+
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleDateString('es-AR', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    : '';
+}
+
+function shareIsExpired(share) {
+  if (!share?.expiresAt) return false;
+
+  const expiresAt = Date.parse(share.expiresAt);
+  return !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+}
+
+function shareTitle(share) {
+  const study = (state.studyPlans || []).find(
+    (item) => item.id === share.studyId
+  ) || activeStudy();
+
+  if (share.kind === 'material') {
+    return (study?.notes || []).find((note) => note.id === share.noteId)
+      ?.title || 'Material eliminado';
+  }
+
+  return share.kind === 'schedule'
+    ? study?.title || 'Horario semanal'
+    : study?.title || study?.career?.name || 'Plan de estudios';
+}
+
+function openShareForm(kind, noteId = '') {
+  const note = kind === 'material'
+    ? state.notes.find((item) => item.id === noteId)
+    : null;
+
+  if (kind === 'material' && !note) return;
+
+  shareDraft = { kind, noteId };
+  const label = kind === 'material'
+    ? note.title || 'material'
+    : kind === 'plan'
+    ? 'plan de estudios'
+    : 'horario semanal';
+  const privacy = kind === 'material'
+    ? 'Solo se incluir\u00e1 este material, su materia, unidad, etiquetas y archivo adjunto.'
+    : kind === 'plan'
+    ? 'Solo se incluir\u00e1n materias, c\u00f3digos, docentes, a\u00f1o y per\u00edodo. No se comparten notas, estados, parciales, apuntes, proyectos ni datos de acceso.'
+    : 'Solo se incluir\u00e1n d\u00edas, horarios, materias, docentes y aulas. No se comparten eventos, apuntes, proyectos ni datos de acceso.';
+
+  openDialog(
+    `Compartir ${label}`,
+    `
+      <form id="share-form">
+        <p class="muted">El enlace ser\u00e1 de solo lectura y dejar\u00e1 de funcionar autom\u00e1ticamente cuando venza.</p>
+        <div class="field">
+          <label for="share-duration">Vigencia del enlace</label>
+          <select class="select" id="share-duration">
+            <option value="7">7 d\u00edas</option>
+            <option value="30" selected>30 d\u00edas</option>
+            <option value="90">90 d\u00edas</option>
+          </select>
+        </div>
+        <small class="muted">${escapeHtml(privacy)}</small>
+        <div class="dialog-actions">
+          <button type="button" class="button" data-action="close-dialog">Cancelar</button>
+          <button class="button primary">Crear enlace</button>
+        </div>
+      </form>
+    `
+  );
+}
+
+async function submitShare() {
+  if (!shareDraft) return;
+
+  const draft = shareDraft;
+  const durationDays = Number($('#share-duration')?.value || 30);
+  const result = await api('/api/share', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: draft.kind,
+      noteId: draft.noteId,
+      studyId: state.activeStudyId,
+      durationDays
+    })
+  });
+
+  state.shares = [
+    result.share,
+    ...(Array.isArray(state.shares)
+      ? state.shares.filter((share) => share?.token !== result.share.token)
+      : [])
+  ].slice(0, 20);
+
+  const study = activeStudy();
+  if (study) study.shares = state.shares;
+
+  shareDraft = null;
+  renderSharedLinks();
+
+  const link = new URL(result.path, window.location.origin).href;
+  const expires = formatShareDate(result.expiresAt);
+
+  openDialog(
+    'Enlace creado',
+    `
+      <p class="muted">Cualquier persona que tenga el enlace podr\u00e1 ver \u00fanicamente el contenido indicado hasta el ${escapeHtml(expires)}.</p>
+      <div class="share-link-row">
+        <input class="input" id="share-link" readonly value="${escapeHtml(link)}">
+        <button class="button" type="button" data-action="copy-share-link">Copiar</button>
+      </div>
+      <small class="muted">Pod\u00e9s revocarlo antes desde la secci\u00f3n Compartidos.</small>
+    `
+  );
+}
+
+function renderSharedLinks() {
+  const page = $('#page-shared');
+  let container = $('#shared-links-list');
+
+  if (!container && page) {
+    const lead = page.querySelector('.lead');
+    const panel = page.querySelector('.panel');
+
+    if (lead) {
+      lead.textContent = 'Administr\u00e1 los enlaces que creaste y revocalos cuando quieras.';
+    }
+
+    if (panel) {
+      panel.className = 'panel';
+      panel.innerHTML = `
+        <div class="panel-title">
+          <div>
+            <h3>Enlaces creados</h3>
+            <small>Los enlaces nuevos vencen autom\u00e1ticamente.</small>
+          </div>
+        </div>
+        <div class="shared-links-list" id="shared-links-list"></div>
+      `;
+      container = $('#shared-links-list');
+    }
+  }
+
+  if (!container || !state) return;
+
+  const shares = Array.isArray(state.shares) ? state.shares : [];
+
+  container.innerHTML = shares.length
+    ? shares.map((share) => {
+        const expired = shareIsExpired(share);
+        const created = formatShareDate(share.createdAt);
+        const expires = share.expiresAt
+          ? formatShareDate(share.expiresAt)
+          : 'sin vencimiento';
+
+        return `
+          <article class="shared-link-item ${expired ? 'is-expired' : ''}">
+            <div class="shared-link-copy">
+              <span class="shared-link-kind">${escapeHtml(shareKindLabel(share.kind))}</span>
+              <strong>${escapeHtml(shareTitle(share))}</strong>
+              <small>Creado: ${escapeHtml(created || 'sin fecha')} \u00b7 ${expired ? 'Venci\u00f3' : 'Vence'}: ${escapeHtml(expires)}</small>
+            </div>
+            <div class="shared-link-actions">
+              ${expired ? '<span class="shared-link-status">Vencido</span>' : `
+                <button class="button" type="button" data-action="copy-managed-share" data-token="${escapeHtml(share.token)}">Copiar enlace</button>
+              `}
+              <button class="button danger" type="button" data-action="revoke-share" data-token="${escapeHtml(share.token)}">Revocar</button>
+            </div>
+          </article>
+        `;
+      }).join('')
+    : '<div class="empty">Todav\u00eda no creaste enlaces. Pod\u00e9s compartir un plan, un horario o un material desde su secci\u00f3n.</div>';
+}
+
+async function copyManagedShareLink(token, button) {
+  const link = new URL(
+    '/shared/' + encodeURIComponent(token),
+    window.location.origin
+  ).href;
+
+  try {
+    await navigator.clipboard.writeText(link);
+  } catch {
+    window.prompt('Copi\u00e1 este enlace:', link);
+  }
+
+  if (button) {
+    const previous = button.textContent;
+    button.textContent = 'Copiado';
+    setTimeout(() => {
+      button.textContent = previous;
+    }, 1800);
+  }
+}
+
+async function revokeShare(token) {
+  if (!token || !window.confirm('\u00bfQuer\u00e9s revocar este enlace? Dejar\u00e1 de funcionar inmediatamente.')) {
+    return;
+  }
+
+  await api('/api/share/' + encodeURIComponent(token), {
+    method: 'DELETE'
+  });
+
+  state.shares = (state.shares || []).filter(
+    (share) => share?.token !== token
+  );
+
+  const study = activeStudy();
+  if (study) study.shares = state.shares;
+
+  renderSharedLinks();
 }
 
 function sanitizeRichText(value = '') {
@@ -1931,7 +2158,6 @@ async function submitAuth() {
   const academicSetupRequired =
     needsAcademicSetup();
   showApp();
-  removeSharedSection();
   ensureSchedulePage();
   navigate(
     academicSetupRequired
@@ -2324,13 +2550,6 @@ async function deletePartial(id) {
   renderAll();
 }
 
-function removeSharedSection() {
-  document.querySelectorAll('[data-page="shared"]').forEach((element) => {
-    element.remove();
-  });
-
-  $('#page-shared')?.remove();
-}
 
 function ensureShareControls() {
   const pageHead = $('#page-plan .page-head');
@@ -2585,7 +2804,7 @@ function renderAll() {
     return;
   }
 
-  removeSharedSection();
+  renderSharedLinks();
   ensureSchedulePage();
   ensurePartialsPage();
   ensureShareControls();
@@ -6158,19 +6377,27 @@ document.addEventListener(
 
     try {
       if (action === 'share-plan') {
-        await createShare('plan');
+        openShareForm('plan');
       }
 
       if (action === 'share-schedule') {
-        await createShare('schedule');
+        openShareForm('schedule');
       }
 
       if (action === 'share-note') {
-        await createMaterialShare(button.dataset.id);
+        openShareForm('material', button.dataset.id);
       }
 
       if (action === 'copy-share-link') {
         await copyShareLink();
+      }
+
+      if (action === 'copy-managed-share') {
+        await copyManagedShareLink(button.dataset.token, button);
+      }
+
+      if (action === 'revoke-share') {
+        await revokeShare(button.dataset.token);
       }
 
       if (action === 'save-shared') {
@@ -6475,6 +6702,10 @@ document.addEventListener(
         await submitStatus();
       }
 
+
+      if (event.target.id === 'share-form') {
+        await submitShare();
+      }
       if (event.target.id === 'profile-form') {
         await submitProfile();
       }

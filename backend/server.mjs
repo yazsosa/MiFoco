@@ -1533,6 +1533,15 @@ function careerForShare(career = {}) {
   };
 }
 
+const SHARE_DURATION_DAYS = new Set([7, 30, 90]);
+
+function shareIsActive(share, now = Date.now()) {
+  if (!share?.expiresAt) return true;
+
+  const expiresAt = Date.parse(share.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > now;
+}
+
 function sharedPayload(state, share) {
   const study = state.studyPlans?.find(
     (item) => item.id === share.studyId
@@ -1612,7 +1621,10 @@ function findSharedMaterial(token) {
     for (const study of state.studyPlans || []) {
       const share = Array.isArray(study.shares)
         ? study.shares.find(
-            (item) => item?.token === token && item.kind === 'material'
+            (item) =>
+              item?.token === token &&
+              item.kind === 'material' &&
+              shareIsActive(item)
           )
         : null;
 
@@ -1647,14 +1659,19 @@ function findPublicShare(token) {
         ? study.shares.find((item) => item?.token === token)
         : null;
 
-      if (!share || !['plan', 'schedule', 'material'].includes(share.kind)) continue;
+      if (
+        !share ||
+        !shareIsActive(share) ||
+        !['plan', 'schedule', 'material'].includes(share.kind)
+      ) continue;
 
       const payload = sharedPayload(state, share);
 
       if (payload) {
         return {
           ...payload,
-          createdAt: share.createdAt || ''
+          createdAt: share.createdAt || '',
+          expiresAt: share.expiresAt || ''
         };
       }
     }
@@ -2513,6 +2530,38 @@ const server = http.createServer(
       }
 
       if (
+        /^\/api\/share\/[^/]+$/.test(url.pathname) &&
+        req.method === 'DELETE'
+      ) {
+        const user = requireUser(req, res);
+        if (!user) return;
+
+        const token = decodeURIComponent(
+          url.pathname.slice('/api/share/'.length)
+        );
+        const currentState = stateFor(user.id);
+        let revoked = false;
+
+        for (const study of currentState.studyPlans || []) {
+          const previous = Array.isArray(study.shares) ? study.shares : [];
+          const next = previous.filter((share) => share?.token !== token);
+
+          if (next.length !== previous.length) revoked = true;
+          study.shares = next;
+        }
+
+        if (!revoked) {
+          return sendJson(res, 404, {
+            error: 'No se encontr? ese enlace en tu cuenta.'
+          });
+        }
+
+        userStates[user.id] = normalizeState(currentState);
+        await saveStates();
+        return sendJson(res, 200, { revoked: true });
+      }
+
+      if (
         url.pathname === '/api/share' &&
         req.method === 'POST'
       ) {
@@ -2522,10 +2571,17 @@ const server = http.createServer(
 
         const body = await readBody(req);
         const kind = String(body.kind || '');
+        const durationDays = Number(body.durationDays || 30);
 
         if (!['plan', 'schedule', 'material'].includes(kind)) {
           return sendJson(res, 400, {
             error: 'Elegí si querés compartir el plan, el horario o un material.'
+          });
+        }
+
+        if (!Number.isInteger(durationDays) || !SHARE_DURATION_DAYS.has(durationDays)) {
+          return sendJson(res, 400, {
+            error: 'Eleg\u00ed una vigencia v\u00e1lida para el enlace.'
           });
         }
 
@@ -2558,6 +2614,9 @@ const server = http.createServer(
           kind,
           studyId: study.id,
           createdAt: new Date().toISOString(),
+          expiresAt: new Date(
+            Date.now() + durationDays * 24 * 60 * 60 * 1000
+          ).toISOString(),
           ...(kind === 'material' ? { noteId } : {})
         };
 
@@ -2573,7 +2632,9 @@ const server = http.createServer(
         return sendJson(res, 201, {
           token: share.token,
           kind: share.kind,
-          path: `/shared/${share.token}`
+          path: `/shared/${share.token}`,
+          expiresAt: share.expiresAt,
+          share: clone(share)
         });
 
       }
