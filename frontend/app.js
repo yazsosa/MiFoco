@@ -3174,7 +3174,7 @@ function noteContentMarkup(note) {
       ? `<a class="note-file-link" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}">${escapeHtml(fileName)} - Descargar</a>`
       : escapeHtml(fileName);
     const editableContent = note.body
-      ? `<div class="note-file-content">${escapeHtml(note.body)}</div>`
+      ? `<div class="note-file-content">${sanitizeRichText(note.body)}</div>`
       : '';
 
     return `${fileLink}${editableContent}`;

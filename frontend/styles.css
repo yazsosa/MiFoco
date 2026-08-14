@@ -1963,7 +1963,9 @@ dialog::backdrop {
 .note-rich-preview {
   max-height: 130px;
   overflow: hidden;
+  margin-top: 7px;
   color: var(--muted);
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -1977,6 +1979,8 @@ dialog::backdrop {
 }
 
 .note-file-link {
+  display: inline-block;
+  margin-bottom: 7px;
   color: var(--ink);
   font-weight: 700;
   text-decoration: underline;
@@ -1984,10 +1988,20 @@ dialog::backdrop {
 }
 
 .note-file-content {
-  max-width: 780px;
-  margin-top: 8px;
+  max-width: 100%;
+  margin-top: 4px;
   color: var(--muted);
-  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.note-file-content p {
+  margin: 0 0 6px;
+}
+
+.note-file-content br + br {
+  display: block;
+  content: '';
+  margin-top: 5px;
 }
 
 @media (max-width: 700px) {
