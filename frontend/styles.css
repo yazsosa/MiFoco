@@ -622,10 +622,6 @@ img {
   color: var(--gray-7);
 }
 
-.ai-project-button {
-  margin: 7px 0 9px;
-}
-
 .page {
   display: none;
 }

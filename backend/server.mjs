@@ -915,8 +915,7 @@ const ASSISTANT_ACTIONS = new Set([
   'explain',
   'questions',
   'flashcards',
-  'adapt',
-  'project-description'
+  'adapt'
 ]);
 
 function assistantInstruction(action) {
@@ -930,9 +929,7 @@ function assistantInstruction(action) {
     flashcards:
       'Creá tarjetas de estudio en español con el formato "Pregunta — Respuesta". Priorizá los conceptos que más probablemente se evalúen.',
     adapt:
-      'Convertí el contenido en una guía de estudio clara en español, con objetivos, conceptos clave, pasos para repasar y una autoevaluación final. No inventes información.',
-    'project-description':
-      'Escribí una descripción profesional y clara en español para un proyecto académico o personal. Explicá qué se construyó, qué problema resuelve y cuál fue el aporte principal. Usá un tono concreto, sin exageraciones ni información inventada. Devolvé solo la descripción lista para pegar en un portfolio.'
+      'Convertí el contenido en una guía de estudio clara en español, con objetivos, conceptos clave, pasos para repasar y una autoevaluación final. No inventes información.'
   }[action];
 }
 
