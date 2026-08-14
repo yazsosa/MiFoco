@@ -216,6 +216,7 @@ let sharedPayloadForImport = null;
 let passwordResetToken = '';
 let pomodoroTimer = null;
 let pomodoroAudioContext = null;
+let deferredInstallPrompt = null;
 const pomodoroRuntime = {
   phase: 'study',
   seconds: 25 * 60,
@@ -3674,6 +3675,65 @@ function renderSettings() {
         `
       )
       .join('');
+
+  ensureInstallButton();
+  updateInstallButton();
+}
+
+function ensureInstallButton() {
+  if ($('#install-app-button')) return;
+
+  const notificationsButton = document.querySelector(
+    '[data-action="enable-notifications"]'
+  );
+
+  if (!notificationsButton) return;
+
+  const button = document.createElement('button');
+  button.id = 'install-app-button';
+  button.type = 'button';
+  button.className = 'button';
+  button.dataset.action = 'install-app';
+  button.textContent = 'Instalar MiFacu';
+  notificationsButton.insertAdjacentElement('afterend', button);
+}
+
+function updateInstallButton() {
+  const button = $('#install-app-button');
+  if (!button) return;
+
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+
+  button.classList.toggle('hidden', standalone);
+}
+
+function setupInstallPrompt() {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    updateInstallButton();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    updateInstallButton();
+  });
+
+  updateInstallButton();
+}
+
+async function installApp() {
+  if (!deferredInstallPrompt) {
+    alert('En el navegador, abrí el menú y elegí «Instalar MiFacu» o «Agregar a pantalla de inicio».');
+    return;
+  }
+
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  updateInstallButton();
 }
 
 function pomodoroSettings() {
@@ -5865,6 +5925,10 @@ document.addEventListener(
         await enableNotifications();
       }
 
+      if (action === 'install-app') {
+        await installApp();
+      }
+
       if (action === 'previous-month') {
         calendarCursor = new Date(
           calendarCursor.getFullYear(),
@@ -6268,6 +6332,8 @@ async function boot() {
 
 const sharedToken = sharedTokenFromLocation();
 const resetMatch = window.location.hash.match(/^#reset-password=(.+)$/);
+
+setupInstallPrompt();
 
 if (resetMatch) {
   showResetPassword(decodeURIComponent(resetMatch[1]));
