@@ -22,6 +22,7 @@ import {
   Paragraph,
   TextRun
 } from 'docx';
+import webpush from 'web-push';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SERVER_DIR, '..');
@@ -33,6 +34,7 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STATES_FILE = path.join(DATA_DIR, 'states.json');
 const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
 const PASSWORD_RESETS_FILE = path.join(DATA_DIR, 'password-resets.json');
+const PUSH_SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 
 const PORT = Number(process.env.PORT || 3030);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -69,6 +71,38 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production' || Boolean(process.e
 const SESSION_COOKIE_SECURE = IS_PRODUCTION;
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+const VAPID_PUBLIC_KEY = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+const VAPID_PRIVATE_KEY = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+const VAPID_SUBJECT = String(
+  process.env.VAPID_SUBJECT || APP_URL || ''
+).trim();
+const PUSH_TIME_ZONE = String(
+  process.env.PUSH_TIME_ZONE || 'America/Argentina/Buenos_Aires'
+).trim();
+const parsedPushDeliveryHour = Number(process.env.PUSH_DELIVERY_HOUR);
+const PUSH_DELIVERY_HOUR = Number.isInteger(parsedPushDeliveryHour) &&
+  parsedPushDeliveryHour >= 0 && parsedPushDeliveryHour <= 23
+    ? parsedPushDeliveryHour
+    : 9;
+const PUSH_CHECK_INTERVAL_MS = Math.max(
+  30_000,
+  Number(process.env.PUSH_CHECK_INTERVAL_MS) || 60_000
+);
+const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 8;
+const PUSH_CONFIGURED = Boolean(
+  VAPID_PUBLIC_KEY &&
+  VAPID_PRIVATE_KEY &&
+  VAPID_SUBJECT
+);
+
+if (PUSH_CONFIGURED) {
+  webpush.setVapidDetails(
+    VAPID_SUBJECT,
+    VAPID_PUBLIC_KEY,
+    VAPID_PRIVATE_KEY
+  );
+}
 
 const STATUS_COLORS = {
   pending: '#d9d9d9',
@@ -135,6 +169,8 @@ const initialState = {
 let users = [];
 let userStates = {};
 let passwordResets = [];
+let pushSubscriptions = [];
+let pushCheckRunning = false;
 
 const sessions = new Map();
 const revokedSessions = new Set();
@@ -229,6 +265,53 @@ function userToSupabaseRow(user) {
   };
 }
 
+function pushSubscriptionFromSupabaseRow(row) {
+  const subscription = normalizePushSubscription(row?.subscription);
+
+  return {
+    userId: row?.user_id || '',
+    endpoint: subscription?.endpoint || '',
+    subscription: subscription || {},
+    sentKeys: Array.isArray(row?.sent_keys) ? row.sent_keys : [],
+    createdAt: row?.created_at || new Date().toISOString(),
+    updatedAt: row?.updated_at || new Date().toISOString()
+  };
+}
+
+function pushSubscriptionToSupabaseRow(record) {
+  return {
+    user_id: record.userId,
+    endpoint: record.endpoint,
+    subscription: record.subscription,
+    sent_keys: Array.isArray(record.sentKeys) ? record.sentKeys : [],
+    created_at: record.createdAt,
+    updated_at: record.updatedAt
+  };
+}
+
+async function loadSupabasePushSubscriptions() {
+  if (!PUSH_CONFIGURED) {
+    pushSubscriptions = [];
+    return;
+  }
+
+  try {
+    const rows = await supabaseRequest(
+      'mifacu_push_subscriptions?select=user_id,endpoint,subscription,sent_keys,created_at,updated_at'
+    );
+
+    pushSubscriptions = Array.isArray(rows)
+      ? rows.map(pushSubscriptionFromSupabaseRow).filter((item) => item.userId && item.endpoint)
+      : [];
+  } catch (error) {
+    pushSubscriptions = [];
+    console.warn(
+      'No se pudo cargar la tabla de Web Push. Ejecutá la migración correspondiente.',
+      error.message
+    );
+  }
+}
+
 async function loadSupabaseStores() {
   const remoteUsers = await supabaseRequest(
     'mifacu_users?select=id,email,name,password_hash,avatar_data,created_at'
@@ -305,6 +388,8 @@ async function loadSupabaseStores() {
       error.message
     );
   }
+
+  await loadSupabasePushSubscriptions();
 }
 
 function clone(value) {
@@ -346,11 +431,25 @@ async function loadStores() {
 
   const savedStates = await readJson(STATES_FILE, {});
   const savedResets = await readJson(PASSWORD_RESETS_FILE, []);
+  const savedPushSubscriptions = await readJson(PUSH_SUBSCRIPTIONS_FILE, []);
 
   passwordResets = Array.isArray(savedResets)
     ? savedResets
     : [];
 
+  pushSubscriptions = Array.isArray(savedPushSubscriptions)
+    ? savedPushSubscriptions.map((item) => {
+        const subscription = normalizePushSubscription(item?.subscription);
+        if (!item?.userId || !subscription) return null;
+
+        return {
+          ...item,
+          endpoint: subscription.endpoint,
+          subscription,
+          sentKeys: Array.isArray(item.sentKeys) ? item.sentKeys : []
+        };
+      }).filter(Boolean)
+    : [];
   userStates =
     savedStates &&
     typeof savedStates === 'object' &&
@@ -440,6 +539,53 @@ function savePasswordResets() {
   }
 
   return writeJson(PASSWORD_RESETS_FILE, passwordResets);
+}
+
+async function persistPushSubscription(record) {
+  if (SUPABASE_CONFIGURED) {
+    await supabaseRequest(
+      'mifacu_push_subscriptions?on_conflict=endpoint',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal'
+        },
+        body: JSON.stringify([pushSubscriptionToSupabaseRow(record)])
+      }
+    );
+
+    return;
+  }
+
+  await writeJson(PUSH_SUBSCRIPTIONS_FILE, pushSubscriptions);
+}
+
+async function removePushSubscriptions(endpoints) {
+  const targets = [...new Set(
+    (endpoints || []).map((endpoint) => String(endpoint || '')).filter(Boolean)
+  )];
+
+  if (!targets.length) return;
+
+  const targetSet = new Set(targets);
+  pushSubscriptions = pushSubscriptions.filter(
+    (item) => !targetSet.has(item.endpoint)
+  );
+
+  if (SUPABASE_CONFIGURED) {
+    await Promise.all(
+      targets.map((endpoint) =>
+        supabaseRequest(
+          `mifacu_push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
+          { method: 'DELETE' }
+        )
+      )
+    );
+
+    return;
+  }
+
+  await writeJson(PUSH_SUBSCRIPTIONS_FILE, pushSubscriptions);
 }
 
 function resetTokenHash(token) {
@@ -815,6 +961,234 @@ function fileDownloadHeaders(file, fileName) {
     'content-disposition': `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
     'cache-control': 'private, no-store'
   };
+}
+
+const PUSH_SERVICE_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com'
+]);
+
+function allowedPushEndpoint(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    const hostname = url.hostname.toLowerCase();
+    const knownHost = PUSH_SERVICE_HOSTS.has(hostname) ||
+      hostname.endsWith('.notify.windows.com');
+
+    return url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      (!url.port || url.port === '443') &&
+      knownHost;
+  } catch {
+    return false;
+  }
+}
+
+function normalizePushSubscription(value) {
+  const endpoint = String(value?.endpoint || '').trim();
+  const p256dh = String(value?.keys?.p256dh || '').trim();
+  const auth = String(value?.keys?.auth || '').trim();
+
+  if (!allowedPushEndpoint(endpoint) || endpoint.length > 4096) return null;
+  if (!p256dh || !auth || p256dh.length > 512 || auth.length > 512) return null;
+  if (!/^[a-z0-9_-]+$/i.test(p256dh) || !/^[a-z0-9_-]+$/i.test(auth)) return null;
+
+  return {
+    endpoint,
+    keys: { p256dh, auth }
+  };
+}
+
+function pushDateParts(value = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: PUSH_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(value);
+    const part = (type) => parts.find((item) => item.type === type)?.value || '';
+
+    return {
+      year: part('year'),
+      month: part('month'),
+      day: part('day'),
+      hour: Number(part('hour') || 0)
+    };
+  } catch {
+    const [year, month, day] = value.toISOString().slice(0, 10).split('-');
+    return { year, month, day, hour: value.getUTCHours() };
+  }
+}
+
+function pushToday(value = new Date()) {
+  const parts = pushDateParts(value);
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function pushDaysUntil(date, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
+
+  const targetTime = Date.parse(`${date}T00:00:00Z`);
+  const todayTime = Date.parse(`${today}T00:00:00Z`);
+
+  if (!Number.isFinite(targetTime) || !Number.isFinite(todayTime)) return null;
+  return Math.round((targetTime - todayTime) / 86400000);
+}
+
+function pushReminderKeysForUser(userId, today) {
+  const current = userStates[userId];
+  if (!current) return [];
+
+  const normalized = normalizeState(current);
+  const keys = new Set();
+
+  for (const study of normalized.studyPlans || []) {
+    for (const event of study.events || []) {
+      const days = pushDaysUntil(event?.date, today);
+      if (days === null || days < 0 || days > 14) continue;
+
+      const source = String(
+        event?.id || `${event?.date || ''}:${event?.time || ''}:${event?.title || ''}`
+      );
+      const eventHash = createHash('sha256').update(source).digest('hex').slice(0, 24);
+      keys.add(`${eventHash}:${today}`);
+    }
+  }
+
+  return [...keys];
+}
+
+function genericPushPayload(today) {
+  return {
+    title: 'MiFacu',
+    body: 'Tenés recordatorios académicos pendientes. Abrí MiFacu para verlos.',
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: `mifacu-recordatorios-${today}`,
+    url: '/#calendar'
+  };
+}
+
+async function sendPushMessage(record, payload) {
+  try {
+    await webpush.sendNotification(
+      record.subscription,
+      JSON.stringify(payload),
+      {
+        TTL: 60 * 60 * 24,
+        urgency: 'normal'
+      }
+    );
+
+    return true;
+  } catch (error) {
+    const statusCode = Number(error?.statusCode || 0);
+
+    if (statusCode === 404 || statusCode === 410) {
+      await removePushSubscriptions([record.endpoint]);
+    } else {
+      console.warn(
+        `No se pudo enviar un aviso Web Push al usuario ${record.userId}:`,
+        error?.message || error
+      );
+    }
+
+    return false;
+  }
+}
+
+async function registerPushSubscription(userId, value) {
+  const subscription = normalizePushSubscription(value);
+  if (!subscription) return null;
+
+  const now = new Date().toISOString();
+  const existing = pushSubscriptions.find(
+    (item) => item.endpoint === subscription.endpoint
+  );
+  const record = {
+    userId,
+    endpoint: subscription.endpoint,
+    subscription,
+    sentKeys: existing?.userId === userId && Array.isArray(existing.sentKeys)
+      ? existing.sentKeys.slice(-300)
+      : [],
+    createdAt: existing?.userId === userId ? existing.createdAt : now,
+    updatedAt: now
+  };
+
+  pushSubscriptions = [
+    record,
+    ...pushSubscriptions.filter((item) => item.endpoint !== record.endpoint)
+  ];
+
+  const overflow = pushSubscriptions
+    .filter((item) => item.userId === userId)
+    .slice(MAX_PUSH_SUBSCRIPTIONS_PER_USER)
+    .map((item) => item.endpoint);
+
+  if (overflow.length) {
+    await removePushSubscriptions(overflow);
+  }
+
+  await persistPushSubscription(record);
+  return record;
+}
+
+async function sendDuePushNotifications() {
+  if (!PUSH_CONFIGURED || pushCheckRunning) return;
+
+  pushCheckRunning = true;
+
+  try {
+    const nowParts = pushDateParts();
+    if (nowParts.hour < PUSH_DELIVERY_HOUR) return;
+    const today = `${nowParts.year}-${nowParts.month}-${nowParts.day}`;
+
+    for (const record of [...pushSubscriptions]) {
+      const sentKeys = new Set(
+        Array.isArray(record.sentKeys) ? record.sentKeys : []
+      );
+      const pendingKeys = pushReminderKeysForUser(record.userId, today)
+        .filter((key) => !sentKeys.has(key));
+
+      if (!pendingKeys.length) continue;
+
+      const delivered = await sendPushMessage(
+        record,
+        genericPushPayload(today)
+      );
+
+      if (!delivered) continue;
+
+      pendingKeys.forEach((key) => sentKeys.add(key));
+      record.sentKeys = [...sentKeys].slice(-300);
+      record.updatedAt = new Date().toISOString();
+      await persistPushSubscription(record);
+    }
+  } finally {
+    pushCheckRunning = false;
+  }
+}
+
+function startPushScheduler() {
+  if (!PUSH_CONFIGURED) return;
+
+  const run = () => {
+    sendDuePushNotifications().catch((error) => {
+      console.warn('Falló la revisión de avisos Web Push:', error.message);
+    });
+  };
+  const startupTimer = setTimeout(run, 3000);
+  const intervalTimer = setInterval(run, PUSH_CHECK_INTERVAL_MS);
+
+  startupTimer.unref?.();
+  intervalTimer.unref?.();
 }
 
 function storageObjectPath(userId, fileName = '') {
@@ -1380,7 +1754,8 @@ const server = http.createServer(
         return sendJson(res, 200, {
           ok: true,
           service: 'mifacu-api',
-          storage: SUPABASE_CONFIGURED ? 'supabase' : 'local'
+          storage: SUPABASE_CONFIGURED ? 'supabase' : 'local',
+          push: PUSH_CONFIGURED ? 'configured' : 'disabled'
         });
       }
 
@@ -1395,6 +1770,109 @@ const server = http.createServer(
           setupRequired: users.length === 0,
           user: safeUser(user)
         });
+      }
+
+      if (
+        url.pathname === '/api/push/config' &&
+        req.method === 'GET'
+      ) {
+        const user = requireUser(req, res);
+        if (!user) return;
+
+        return sendJson(res, 200, {
+          enabled: PUSH_CONFIGURED,
+          publicKey: PUSH_CONFIGURED ? VAPID_PUBLIC_KEY : '',
+          timeZone: PUSH_TIME_ZONE,
+          deliveryHour: PUSH_DELIVERY_HOUR
+        });
+      }
+
+      if (
+        url.pathname === '/api/push/subscriptions' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+        if (!user) return;
+
+        if (!PUSH_CONFIGURED) {
+          return sendJson(res, 503, {
+            error: 'Web Push todavía no está configurado en el servidor.'
+          });
+        }
+
+        const body = await readBody(req);
+        const record = await registerPushSubscription(
+          user.id,
+          body.subscription || body
+        );
+
+        if (!record) {
+          return sendJson(res, 400, {
+            error: 'La suscripción no es válida o el proveedor Push no es compatible.'
+          });
+        }
+
+        return sendJson(res, 201, { subscribed: true });
+      }
+
+      if (
+        url.pathname === '/api/push/subscriptions' &&
+        req.method === 'DELETE'
+      ) {
+        const user = requireUser(req, res);
+        if (!user) return;
+
+        const body = await readBody(req);
+        const endpoint = String(body.endpoint || '').trim();
+        const owned = pushSubscriptions.some(
+          (item) => item.userId === user.id && item.endpoint === endpoint
+        );
+
+        if (owned) {
+          await removePushSubscriptions([endpoint]);
+        }
+
+        return sendJson(res, 200, { subscribed: false });
+      }
+
+      if (
+        url.pathname === '/api/push/test' &&
+        req.method === 'POST'
+      ) {
+        const user = requireUser(req, res);
+        if (!user) return;
+
+        if (!PUSH_CONFIGURED) {
+          return sendJson(res, 503, {
+            error: 'Web Push todavía no está configurado en el servidor.'
+          });
+        }
+
+        const body = await readBody(req);
+        const endpoint = String(body.endpoint || '').trim();
+        const record = pushSubscriptions.find(
+          (item) => item.userId === user.id && item.endpoint === endpoint
+        );
+
+        if (!record) {
+          return sendJson(res, 404, {
+            error: 'Este dispositivo no tiene una suscripción activa.'
+          });
+        }
+
+        const delivered = await sendPushMessage(record, {
+          ...genericPushPayload(pushToday()),
+          body: 'Las notificaciones de MiFacu están activadas.',
+          tag: 'mifacu-prueba'
+        });
+
+        if (!delivered) {
+          return sendJson(res, 502, {
+            error: 'El proveedor Push no pudo entregar el aviso de prueba.'
+          });
+        }
+
+        return sendJson(res, 200, { delivered: true });
       }
 
       if (
@@ -2129,6 +2607,7 @@ const server = http.createServer(
 
 await loadStores();
 await ensureStorageBucket();
+startPushScheduler();
 
 server.listen(PORT, HOST, () => {
   console.log(

@@ -44,6 +44,10 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `GET /api/share/:token/file`
 - `POST /api/share`
 - `POST /api/assistant` (opcional, requiere `OPENAI_API_KEY`)
+- `GET /api/push/config`
+- `POST /api/push/subscriptions`
+- `DELETE /api/push/subscriptions`
+- `POST /api/push/test`
 
 ### Contenido compartido
 
@@ -53,7 +57,19 @@ Desde MiFacu se puede compartir un plan de estudios, un horario o un material me
 
 La sección opcional de Asistente de apuntes permite resumir, explicar, crear preguntas, crear tarjetas y preparar una guía de estudio. Para activarla, configurá `OPENAI_API_KEY` como variable privada en Render. La clave nunca se envía al navegador. Si no se configura, el resto de la aplicación continúa funcionando y solo el asistente queda deshabilitado.
 
-La API ya protege el estado y el perfil con sesión. La interfaz usa una estética blanco/gris, menú superior con submenús, perfil con foto, calendario mensual con navegación entre meses y avisos desde 14 días antes hasta el día del evento. Los avisos del navegador se revisan al abrir MiFacu y cada minuto mientras la aplicación está abierta; las notificaciones con la aplicación cerrada requieren integrar Web Push y un servicio de entrega en la siguiente etapa.
+La API protege el estado, el perfil y las suscripciones por dispositivo con la sesión de cada cuenta. La interfaz usa una estética blanco/gris, menú superior con submenús, perfil con foto, calendario mensual con navegación entre meses y avisos desde 14 días antes hasta el día del evento.
+
+### Notificaciones Web Push
+
+Cuando Web Push está configurado, MiFacu revisa los eventos cada minuto y, desde las 9:00 en la zona horaria elegida, envía como máximo un aviso genérico por dispositivo y por día, incluso si la aplicación está cerrada. Los títulos, materias, fechas y horarios no se incluyen en el mensaje externo: se consultan únicamente al abrir el calendario de MiFacu. Sin configuración VAPID, continúan funcionando los avisos locales mientras la aplicación está abierta.
+
+Para activarlo en producción:
+
+1. Ejecutá `npm run generate:vapid` una sola vez y guardá ambas claves en un lugar seguro.
+2. Ejecutá `backend/supabase-push-subscriptions.sql` en el SQL Editor de Supabase.
+3. En Render configurá `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_TIME_ZONE` y, si querés cambiar las 9:00 predeterminadas, `PUSH_DELIVERY_HOUR`.
+
+`VAPID_SUBJECT` debe ser un contacto válido, por ejemplo `mailto:tu-email@example.com`, y las claves VAPID deben mantenerse estables: cambiarlas invalida las suscripciones existentes.
 
 ### Recuperación de contraseña
 

@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "node backend/server.mjs",
-    "start": "node backend/server.mjs"
+    "start": "node backend/server.mjs",
+    "generate:vapid": "web-push generate-vapid-keys"
   },
   "dependencies": {
     "docx": "^9.5.1",
-    "mammoth": "^1.9.0"
+    "mammoth": "^1.9.0",
+    "web-push": "^3.6.7"
   }
 }

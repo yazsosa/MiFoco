@@ -212,6 +212,10 @@ let editingProjectId = null;
 let editingScheduleId = null;
 let editingNoteId = null;
 let notificationTimer = null;
+let pushConfig = null;
+let pushSubscriptionActive = false;
+let pushStatusLoading = false;
+let pushStatusError = '';
 let sharedPayloadForImport = null;
 let passwordResetToken = '';
 let pomodoroTimer = null;
@@ -1939,6 +1943,7 @@ async function submitAuth() {
   );
   renderAll();
   await consumePendingSharedPayload();
+  await refreshPushNotificationSettings();
   checkNotifications();
 
   clearInterval(notificationTimer);
@@ -1948,6 +1953,8 @@ async function submitAuth() {
 
 async function logout() {
   clearInterval(notificationTimer);
+  await disableNotifications({ quiet: true }).catch(() => {});
+
 
   await api('/api/auth/logout', {
     method: 'POST'
@@ -1955,6 +1962,9 @@ async function logout() {
 
   user = null;
   state = null;
+  pushConfig = null;
+  pushSubscriptionActive = false;
+  pushStatusError = '';
   localStorage.removeItem('mifacu-page');
   history.replaceState(null, '', '#dashboard');
   showAuth('login');
@@ -3798,6 +3808,7 @@ function renderSettings() {
 
   ensureInstallButton();
   updateInstallButton();
+  paintPushNotificationSettings();
 }
 
 function ensureInstallButton() {
@@ -5772,11 +5783,10 @@ function checkNotifications() {
 
       if (
         'Notification' in window &&
-        Notification.permission === 'granted'
+        Notification.permission === 'granted' &&
+        !pushSubscriptionActive
       ) {
-        new Notification('MiFacu', {
-          body: `Faltan ${days} días: ${event.title}`
-        });
+        void showLocalReminder(event, days);
       }
     }
   );
@@ -5789,13 +5799,263 @@ function checkNotifications() {
   renderNotifications();
 }
 
-async function enableNotifications() {
-  if (!('Notification' in window)) {
+function supportsWebPush() {
+  return 'Notification' in window &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window;
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = '='.repeat((4 - value.length % 4) % 4);
+  const base64 = `${value}${padding}`
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  const raw = window.atob(base64);
+
+  return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
+async function ensurePushServiceWorker() {
+  const existing = await navigator.serviceWorker.getRegistration('/');
+  if (existing) return existing;
+
+  await navigator.serviceWorker.register('/sw.js');
+  return navigator.serviceWorker.ready;
+}
+
+function notificationSettingsButton() {
+  return document.querySelector(
+    '[data-action="enable-notifications"], [data-action="disable-notifications"]'
+  );
+}
+
+function paintPushNotificationSettings() {
+  const text = $('#notification-permission-text');
+  const button = notificationSettingsButton();
+
+  if (!text || !button) return;
+
+  if (pushStatusLoading) {
+    text.textContent = 'Comprobando el estado de este dispositivo…';
+    button.textContent = 'Comprobando…';
+    button.disabled = true;
     return;
   }
 
-  await Notification.requestPermission();
-  checkNotifications();
+  if (!supportsWebPush()) {
+    text.textContent = 'Este navegador no admite notificaciones Web Push.';
+    button.textContent = 'No disponible';
+    button.disabled = true;
+    return;
+  }
+
+  if (!pushConfig) {
+    text.textContent = pushStatusError ||
+      'Todavía no pudimos comprobar la configuración de notificaciones.';
+    button.dataset.action = 'enable-notifications';
+    button.textContent = 'Reintentar';
+    button.disabled = false;
+    return;
+  }
+
+  if (!pushConfig.enabled) {
+    text.textContent = 'Los avisos con MiFacu abierto siguen disponibles. Para recibirlos con la aplicación cerrada falta configurar Web Push en el servidor.';
+    button.textContent = 'Configuración pendiente';
+    button.disabled = true;
+    return;
+  }
+
+  if (Notification.permission === 'denied') {
+    text.textContent = 'El navegador bloqueó los avisos. Habilitalos desde la configuración del sitio para continuar.';
+    button.textContent = 'Permiso bloqueado';
+    button.disabled = true;
+    return;
+  }
+
+  button.disabled = false;
+
+  if (pushSubscriptionActive) {
+    text.textContent = pushStatusError ||
+      'Este dispositivo recibirá recordatorios aunque MiFacu esté cerrada.';
+    button.dataset.action = 'disable-notifications';
+    button.textContent = 'Desactivar notificaciones';
+    return;
+  }
+
+  text.textContent = pushStatusError ||
+    'Activá este dispositivo para recibir recordatorios aunque MiFacu esté cerrada.';
+  button.dataset.action = 'enable-notifications';
+  button.textContent = 'Activar notificaciones';
+}
+
+async function refreshPushNotificationSettings() {
+  if (!user) return;
+
+  pushStatusLoading = true;
+  pushStatusError = '';
+  paintPushNotificationSettings();
+
+  try {
+    if (!supportsWebPush()) {
+      pushConfig = { enabled: false };
+      pushSubscriptionActive = false;
+      return;
+    }
+
+    pushConfig = await api('/api/push/config');
+
+    if (!pushConfig.enabled) {
+      pushSubscriptionActive = false;
+      return;
+    }
+
+    const registration = await ensurePushServiceWorker();
+    const subscription = await registration.pushManager.getSubscription();
+
+    if (!subscription) {
+      pushSubscriptionActive = false;
+      return;
+    }
+
+    await api('/api/push/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify({ subscription: subscription.toJSON() })
+    });
+    pushSubscriptionActive = true;
+  } catch (error) {
+    pushSubscriptionActive = false;
+    pushStatusError = `No pudimos comprobar Web Push: ${error.message}`;
+  } finally {
+    pushStatusLoading = false;
+    paintPushNotificationSettings();
+  }
+}
+
+async function showLocalReminder(event, days) {
+  const body = days === 0
+    ? `Hoy: ${event.title}`
+    : days === 1
+    ? `Mañana: ${event.title}`
+    : `Faltan ${days} días: ${event.title}`;
+  const options = {
+    body,
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: `mifacu-local-${event.id}`,
+    data: { url: '/#calendar' }
+  };
+
+  try {
+    const registration = await ensurePushServiceWorker();
+    await registration.showNotification('MiFacu', options);
+  } catch {
+    try { new Notification('MiFacu', options); } catch {}
+  }
+}
+
+async function enableNotifications() {
+  if (!supportsWebPush()) {
+    throw new Error('Este navegador no admite notificaciones Web Push.');
+  }
+
+  pushStatusLoading = true;
+  pushStatusError = '';
+  paintPushNotificationSettings();
+
+  try {
+    pushConfig = pushConfig?.enabled
+      ? pushConfig
+      : await api('/api/push/config');
+
+    if (!pushConfig.enabled || !pushConfig.publicKey) {
+      throw new Error('Web Push todavía no está configurado en el servidor.');
+    }
+
+    const permission = Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
+
+    if (permission !== 'granted') {
+      throw new Error('Necesitamos tu permiso para activar las notificaciones.');
+    }
+
+    const registration = await ensurePushServiceWorker();
+    let subscription = await registration.pushManager.getSubscription();
+    let subscriptionCreated = false;
+
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pushConfig.publicKey)
+      });
+      subscriptionCreated = true;
+    }
+
+    try {
+      await api('/api/push/subscriptions', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: subscription.toJSON() })
+      });
+    } catch (error) {
+      if (subscriptionCreated) {
+        await subscription.unsubscribe().catch(() => false);
+      }
+      throw error;
+    }
+
+    pushSubscriptionActive = true;
+
+    await api('/api/push/test', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint: subscription.endpoint })
+    });
+
+    checkNotifications();
+  } finally {
+    pushStatusLoading = false;
+    paintPushNotificationSettings();
+  }
+}
+
+async function disableNotifications({ quiet = false } = {}) {
+  if (!supportsWebPush()) return;
+
+  if (!quiet) {
+    pushStatusLoading = true;
+    pushStatusError = '';
+    paintPushNotificationSettings();
+  }
+
+  let serverError = null;
+
+  try {
+    const registration = await ensurePushServiceWorker();
+    const subscription = await registration.pushManager.getSubscription();
+
+    if (subscription) {
+      try {
+        await api('/api/push/subscriptions', {
+          method: 'DELETE',
+          body: JSON.stringify({ endpoint: subscription.endpoint })
+        });
+      } catch (error) {
+        serverError = error;
+      }
+
+      await subscription.unsubscribe().catch(() => false);
+    }
+
+    pushSubscriptionActive = false;
+
+    if (serverError && !quiet) {
+      throw serverError;
+    }
+  } finally {
+    if (!quiet) {
+      pushStatusLoading = false;
+      paintPushNotificationSettings();
+    }
+  }
 }
 
 document.addEventListener('mousedown', (event) => {
@@ -6049,6 +6309,10 @@ document.addEventListener(
 
       if (action === 'enable-notifications') {
         await enableNotifications();
+      }
+
+      if (action === 'disable-notifications') {
+        await disableNotifications();
       }
 
       if (action === 'install-app') {
@@ -6442,6 +6706,7 @@ async function boot() {
     );
     renderAll();
     await consumePendingSharedPayload();
+    await refreshPushNotificationSettings();
     checkNotifications();
 
     clearInterval(notificationTimer);

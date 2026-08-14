@@ -1,7 +1,7 @@
 // Cambiar el nombre de la caché obliga al navegador a instalar la versión
 // nueva después de cada publicación. Así no queda atrapado en una versión
 // anterior de la interfaz.
-const CACHE_NAME = 'mifacu-shell-v5';
+const CACHE_NAME = 'mifacu-shell-v6';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -50,5 +50,60 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => caches.match(request))
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+
+  try {
+    payload = event.data?.json() || {};
+  } catch {
+    payload = { body: event.data?.text() || '' };
+  }
+
+  const title = String(payload.title || 'MiFacu').slice(0, 80);
+  const body = String(
+    payload.body || 'Tenés recordatorios académicos pendientes.'
+  ).slice(0, 240);
+  const url = typeof payload.url === 'string' && payload.url.startsWith('/')
+    ? payload.url
+    : '/#calendar';
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      tag: String(payload.tag || 'mifacu-recordatorios').slice(0, 80),
+      data: { url }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const path = event.notification.data?.url || '/#calendar';
+  const targetUrl = new URL(path, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({
+      type: 'window',
+      includeUncontrolled: true
+    }).then(async (windows) => {
+      const current = windows.find(
+        (client) => new URL(client.url).origin === self.location.origin
+      );
+
+      if (current) {
+        if ('navigate' in current) {
+          await current.navigate(targetUrl);
+        }
+        return current.focus();
+      }
+
+      return self.clients.openWindow(targetUrl);
+    })
   );
 });
