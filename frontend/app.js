@@ -818,10 +818,6 @@ async function save() {
     body: JSON.stringify(state)
   });
 
-  if ($('#server-status')) {
-    $('#server-status').textContent =
-      '● guardado en el servidor';
-  }
 }
 
 function ensureCareer() {
@@ -6094,11 +6090,9 @@ async function boot() {
     notificationTimer =
       setInterval(checkNotifications, 60000);
 
-    $('#server-status').textContent =
-      '● conectado al backend';
   } catch (error) {
     $('#auth-error').textContent =
-      'No se pudo conectar al backend. Ejecutá npm run dev.';
+      'No pudimos cargar MiFacu. Intentá nuevamente en unos segundos.';
 
     showAuth('login');
   }
