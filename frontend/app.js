@@ -3683,19 +3683,21 @@ function renderSettings() {
 function ensureInstallButton() {
   if ($('#install-app-button')) return;
 
-  const notificationsButton = document.querySelector(
-    '[data-action="enable-notifications"]'
+  const notificationMenu = document.querySelector(
+    '.topbar .notification-menu'
   );
 
-  if (!notificationsButton) return;
+  if (!notificationMenu) return;
 
   const button = document.createElement('button');
   button.id = 'install-app-button';
   button.type = 'button';
-  button.className = 'button';
+  button.className = 'install-app-button';
   button.dataset.action = 'install-app';
-  button.textContent = 'Instalar MiFacu';
-  notificationsButton.insertAdjacentElement('afterend', button);
+  button.title = 'Instalar MiFacu como aplicación';
+  button.setAttribute('aria-label', 'Instalar MiFacu como aplicación');
+  button.innerHTML = '<span class="install-app-icon" aria-hidden="true">⇩</span><span>Instalar</span>';
+  notificationMenu.insertAdjacentElement('beforebegin', button);
 }
 
 function updateInstallButton() {
