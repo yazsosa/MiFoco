@@ -796,6 +796,10 @@ img {
   text-align: center;
 }
 
+.event-row .date-tile {
+  box-shadow: inset 4px 0 0 var(--event-color, var(--gray-4));
+}
+
 .date-tile b {
   display: block;
   font-size: 17px;
@@ -1253,6 +1257,25 @@ img {
 
 .color-select {
   min-width: 150px;
+}
+
+.calendar-color-input {
+  width: 54px;
+  height: 34px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.calendar-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.calendar-color-input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
 }
 
 .settings-divider {

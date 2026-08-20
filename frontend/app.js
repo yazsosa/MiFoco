@@ -7,6 +7,20 @@ const STATUS = {
   retake: { label: 'Recursar', color: '#242424' }
 };
 
+const CALENDAR_CATEGORIES = {
+  parcial: { label: 'Parciales', color: '#e4572e' },
+  final: { label: 'Finales', color: '#8f2d56' },
+  entrega: { label: 'Entregas', color: '#2f6fed' },
+  otro: { label: 'Otros', color: '#2a9d8f' }
+};
+
+const defaultCalendarColors = () =>
+  Object.fromEntries(
+    Object.entries(CALENDAR_CATEGORIES).map(
+      ([key, category]) => [key, category.color]
+    )
+  );
+
 const PERIOD_TYPES = [
   ['cuatrimestre', 'Cuatrimestre'],
   ['semestre', 'Semestre'],
@@ -1090,6 +1104,16 @@ const statusColor = (key) =>
   STATUS[key]?.color ||
   '#929292';
 
+const calendarColor = (type) => {
+  const selected =
+    state?.settings?.calendarColors?.[type];
+
+  return /^#[0-9a-f]{6}$/i.test(selected || '')
+    ? selected
+    : CALENDAR_CATEGORIES[type]?.color ||
+      CALENDAR_CATEGORIES.otro.color;
+};
+
 function statusEntries() {
   const custom = state?.career?.statuses;
 
@@ -1231,6 +1255,17 @@ function ensureCareer() {
   state.settings = state.settings || {};
   state.settings.statusColors =
     state.settings.statusColors || {};
+  state.settings.calendarColors = {
+    ...defaultCalendarColors(),
+    ...(state.settings.calendarColors || {})
+  };
+  state.settings.notificationReadKeys = Array.isArray(
+    state.settings.notificationReadKeys
+  )
+    ? state.settings.notificationReadKeys
+        .filter((key) => typeof key === 'string')
+        .slice(-300)
+    : [];
   state.settings.pomodoro = {
     studyMinutes: 25,
     breakMinutes: 5,
@@ -2845,7 +2880,10 @@ function eventRow(event) {
   const date = new Date(`${event.date}T12:00:00`);
 
   return `
-    <div class="event-row">
+    <div
+      class="event-row"
+      style="--event-color:${calendarColor(event.type)}"
+    >
       <div class="date-tile">
         <b>${String(date.getDate()).padStart(2, '0')}</b>
         ${date
@@ -3083,10 +3121,11 @@ function renderCalendar() {
           ${events
             .slice(0, 3)
             .map(
-              (_, index) =>
-                `<i class="day-event-line ${
-                  index ? 'light' : ''
-                }"></i>`
+              (event) =>
+                `<i
+                  class="day-event-line"
+                  style="background:${calendarColor(event.type)}"
+                ></i>`
             )
             .join('')}
         </span>
@@ -3936,6 +3975,55 @@ function renderSettings() {
               ).join('')}
             </select>
           </div>
+        `
+      )
+      .join('');
+
+  if (!$('#calendar-color-settings')) {
+    $('#colors').insertAdjacentHTML(
+      'afterend',
+      `
+        <div id="calendar-color-settings">
+          <div class="settings-divider"></div>
+          <div class="panel-title">
+            <div>
+              <h3>Colores del calendario</h3>
+              <small>Eleg\u00ed un color para cada categor\u00eda.</small>
+            </div>
+            <button
+              class="button"
+              type="button"
+              data-action="reset-calendar-colors"
+            >
+              Restaurar
+            </button>
+          </div>
+          <div id="calendar-colors"></div>
+        </div>
+      `
+    );
+  }
+
+  $('#calendar-colors').innerHTML =
+    Object.entries(CALENDAR_CATEGORIES)
+      .map(
+        ([key, category]) => `
+          <label class="color-row">
+            <span class="color-name">
+              <i
+                class="color-preview"
+                style="background:${calendarColor(key)}"
+              ></i>
+              ${escapeHtml(category.label)}
+            </span>
+            <input
+              class="calendar-color-input"
+              type="color"
+              value="${calendarColor(key)}"
+              data-calendar-color="${key}"
+              aria-label="Color para ${escapeHtml(category.label)}"
+            >
+          </label>
         `
       )
       .join('');
@@ -5873,6 +5961,40 @@ function notificationCandidates() {
     );
 }
 
+const notificationKey = (event) =>
+  `${event.id}:${event.date}:${event.type || 'otro'}`;
+
+function unreadNotificationCandidates(active = notificationCandidates()) {
+  const read = new Set(
+    state.settings.notificationReadKeys || []
+  );
+
+  return active.filter(
+    ({ event }) => !read.has(notificationKey(event))
+  );
+}
+
+async function markNotificationsRead() {
+  const active = notificationCandidates();
+  const read = new Set(
+    state.settings.notificationReadKeys || []
+  );
+  const previousSize = read.size;
+
+  active.forEach(({ event }) => {
+    read.add(notificationKey(event));
+  });
+
+  state.settings.notificationReadKeys =
+    [...read].slice(-300);
+  renderNotifications();
+
+  if (read.size !== previousSize) {
+    await save();
+    renderNotifications();
+  }
+}
+
 function renderNotifications() {
   if (!user || !state) {
     return;
@@ -5880,13 +6002,18 @@ function renderNotifications() {
 
   const active =
     notificationCandidates();
+  const unread =
+    unreadNotificationCandidates(active);
+
+  $('.notification-trigger').dataset.action =
+    'open-notifications';
 
   $('#notification-count').textContent =
-    active.length;
+    unread.length;
 
   $('#notification-count').classList.toggle(
     'hidden',
-    active.length === 0
+    unread.length === 0
   );
 
   $('#notification-list').innerHTML =
@@ -6296,6 +6423,15 @@ document.addEventListener(
 
     const action = button.dataset.action;
 
+    if (action === 'open-notifications') {
+      try {
+        await markNotificationsRead();
+      } catch (error) {
+        alert(error.message);
+      }
+      return;
+    }
+
     if (action === 'change-photo') {
       $('#profile-photo')?.click();
       return;
@@ -6544,6 +6680,13 @@ document.addEventListener(
             )
           );
 
+        await save();
+        renderAll();
+      }
+
+      if (action === 'reset-calendar-colors') {
+        state.settings.calendarColors =
+          defaultCalendarColors();
         await save();
         renderAll();
       }
@@ -6824,6 +6967,20 @@ document.addEventListener(
 
       await save();
       renderAll();
+    }
+
+    if (
+      event.target.matches('[data-calendar-color]')
+    ) {
+      const category =
+        event.target.dataset.calendarColor;
+
+      if (CALENDAR_CATEGORIES[category]) {
+        state.settings.calendarColors[category] =
+          event.target.value;
+        await save();
+        renderAll();
+      }
     }
   }
 );
