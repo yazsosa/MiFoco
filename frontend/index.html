@@ -54,13 +54,43 @@
     </main>
   </div>
   <dialog id="dialog"><div class="dialog-head"><h3 id="dialog-title"></h3><button class="icon-button" data-action="close-dialog">×</button></div><div id="dialog-body"></div></dialog>
-  <script src="/app.js" type="module"></script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
-      });
+  <script type="module">
+    const wait = (milliseconds) =>
+      new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+
+    async function loadApp() {
+      for (let attempt = 1; attempt <= 8; attempt += 1) {
+        try {
+          await import(`/app.js?boot=${Date.now()}-${attempt}`);
+          return;
+        } catch (error) {
+          if (attempt === 8) {
+            console.error('No se pudo cargar MiFacu.', error);
+            document.querySelector('#auth-error').textContent =
+              'No se pudo completar la carga. Actualiz\u00e1 la p\u00e1gina para volver a intentar.';
+            return;
+          }
+
+          await wait(Math.min(350 * attempt, 1500));
+        }
+      }
     }
+
+    async function registerServiceWorker() {
+      if (!('serviceWorker' in navigator)) return;
+
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        try {
+          await navigator.serviceWorker.register('/sw.js');
+          return;
+        } catch {
+          await wait(500 * attempt);
+        }
+      }
+    }
+
+    loadApp();
+    window.addEventListener('load', registerServiceWorker);
   </script>
 </body>
 </html>

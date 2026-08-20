@@ -1,7 +1,7 @@
 // Cambiar el nombre de la caché obliga al navegador a instalar la versión
 // nueva después de cada publicación. Así no queda atrapado en una versión
 // anterior de la interfaz.
-const CACHE_NAME = 'mifacu-shell-v9';
+const CACHE_NAME = 'mifacu-shell-v10';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -14,10 +14,42 @@ const APP_SHELL = [
   '/icon.svg'
 ];
 
+const wait = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function fetchWithRetry(request, attempts = 4) {
+  let lastResponse = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetch(request);
+
+      if (response.ok) return response;
+      lastResponse = response;
+    } catch {
+      // Un corte breve de red se vuelve a intentar abajo.
+    }
+
+    if (attempt < attempts) {
+      await wait(250 * attempt);
+    }
+  }
+
+  return lastResponse;
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+
+    await Promise.all(APP_SHELL.map(async (pathname) => {
+      const response = await fetchWithRetry(pathname);
+
+      if (response?.ok) {
+        await cache.put(pathname, response.clone());
+      }
+    }));
+  })());
   self.skipWaiting();
 });
 
@@ -43,17 +75,19 @@ self.addEventListener('fetch', (event) => {
   // Primero se consulta el servidor para mostrar siempre la versión
   // publicada. La caché queda como respaldo si el dispositivo está sin
   // conexión.
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(request))
-  );
+  event.respondWith((async () => {
+    const response = await fetchWithRetry(request, 3);
+    const cacheKey = url.pathname;
+
+    if (response?.ok) {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(cacheKey, response.clone());
+      return response;
+    }
+
+    const cached = await caches.match(cacheKey);
+    return cached || response || Response.error();
+  })());
 });
 
 self.addEventListener('push', (event) => {
