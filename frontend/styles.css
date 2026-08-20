@@ -1579,6 +1579,13 @@ dialog::backdrop {
   .install-app-button {
     padding: 8px 10px;
   }
+
+  .notification-submenu {
+    right: auto;
+    left: 50%;
+    width: min(285px, calc(100vw - 24px));
+    transform: translateX(-50%);
+  }
 }
 
 @media (max-width: 680px) {
@@ -1595,7 +1602,42 @@ dialog::backdrop {
 
   .top-menu {
     gap: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    margin: 0 -18px;
+    padding: 0 18px 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .top-menu::-webkit-scrollbar {
+    display: none;
+  }
+
+  .top-menu .menu-group {
+    position: static;
+  }
+
+  .top-menu .submenu {
+    position: fixed;
+    top: 105px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    min-width: 0;
+    max-height: calc(100vh - 125px);
+    overflow-y: auto;
+  }
+
+  .notification-submenu {
+    position: fixed;
+    top: 64px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100vh - 84px);
+    overflow-y: auto;
+    transform: none;
   }
 
   .nav-link {
