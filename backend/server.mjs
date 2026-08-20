@@ -41,9 +41,13 @@ const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_SERVICE_ROLE_KEY = String(
   process.env.SUPABASE_SERVICE_ROLE_KEY || ''
 );
+const SUPABASE_SECRET_KEY = String(
+  process.env.SUPABASE_SECRET_KEY || ''
+);
+const SUPABASE_SERVER_KEY = SUPABASE_SECRET_KEY || SUPABASE_SERVICE_ROLE_KEY;
 const SUPABASE_CONFIGURED = Boolean(
   SUPABASE_URL &&
-  SUPABASE_SERVICE_ROLE_KEY
+  SUPABASE_SERVER_KEY
 );
 const SUPABASE_STORAGE_BUCKET = String(
   process.env.SUPABASE_STORAGE_BUCKET || 'mifacu-private'
@@ -54,7 +58,7 @@ const STORAGE_CONFIGURED = Boolean(
 );
 const SESSION_SECRET = String(
   process.env.SESSION_SECRET ||
-  SUPABASE_SERVICE_ROLE_KEY ||
+  SUPABASE_SERVER_KEY ||
   'mifacu-local-session-secret'
 );
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -170,6 +174,18 @@ let pushCheckRunning = false;
 const sessions = new Map();
 const revokedSessions = new Set();
 
+function supabaseServerHeaders() {
+  const headers = {
+    apikey: SUPABASE_SERVER_KEY
+  };
+
+  if (!SUPABASE_SERVER_KEY.startsWith('sb_secret_')) {
+    headers.authorization = 'Bearer ' + SUPABASE_SERVER_KEY;
+  }
+
+  return headers;
+}
+
 async function supabaseRequest(pathname, options = {}) {
   if (!SUPABASE_CONFIGURED) {
     throw new Error('Supabase no está configurado.');
@@ -180,8 +196,7 @@ async function supabaseRequest(pathname, options = {}) {
     {
       ...options,
       headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        ...supabaseServerHeaders(),
         'content-type': 'application/json',
         ...(options.headers || {})
       }
@@ -221,8 +236,7 @@ async function supabaseStorageRequest(pathname, options = {}) {
     {
       ...options,
       headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        ...supabaseServerHeaders(),
         ...(options.headers || {})
       }
     }
