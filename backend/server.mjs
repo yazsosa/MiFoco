@@ -33,7 +33,6 @@ const DATA_DIR = path.join(SERVER_DIR, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STATES_FILE = path.join(DATA_DIR, 'states.json');
 const LEGACY_STATE_FILE = path.join(DATA_DIR, 'state.json');
-const PASSWORD_RESETS_FILE = path.join(DATA_DIR, 'password-resets.json');
 const PUSH_SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 
 const PORT = Number(process.env.PORT || 3030);
@@ -60,9 +59,6 @@ const SESSION_SECRET = String(
 );
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const APP_URL = String(process.env.APP_URL || '').replace(/\/$/, '');
-const BREVO_API_KEY = String(process.env.BREVO_API_KEY || '');
-const BREVO_FROM_EMAIL = String(process.env.BREVO_FROM_EMAIL || '');
-const BREVO_FROM_NAME = String(process.env.BREVO_FROM_NAME || 'MiFacu');
 const OPENAI_API_KEY = String(process.env.OPENAI_API_KEY || '').trim();
 const OPENAI_MODEL = String(
   process.env.OPENAI_MODEL || 'gpt-4.1-mini'
@@ -168,7 +164,6 @@ const initialState = {
 
 let users = [];
 let userStates = {};
-let passwordResets = [];
 let pushSubscriptions = [];
 let pushCheckRunning = false;
 
@@ -368,27 +363,6 @@ async function loadSupabaseStores() {
     }
   }
 
-  try {
-    const remoteResets = await supabaseRequest(
-      'mifacu_password_resets?select=token_hash,user_id,expires_at,used_at'
-    );
-
-    passwordResets = Array.isArray(remoteResets)
-      ? remoteResets.map((item) => ({
-          tokenHash: item.token_hash,
-          userId: item.user_id,
-          expiresAt: new Date(item.expires_at).getTime(),
-          usedAt: item.used_at || ''
-        }))
-      : [];
-  } catch (error) {
-    passwordResets = [];
-    console.warn(
-      'No se pudo cargar la tabla de recuperación de contraseña. Ejecutá el SQL de migración.',
-      error.message
-    );
-  }
-
   await loadSupabasePushSubscriptions();
 }
 
@@ -430,12 +404,7 @@ async function loadStores() {
     : [];
 
   const savedStates = await readJson(STATES_FILE, {});
-  const savedResets = await readJson(PASSWORD_RESETS_FILE, []);
   const savedPushSubscriptions = await readJson(PUSH_SUBSCRIPTIONS_FILE, []);
-
-  passwordResets = Array.isArray(savedResets)
-    ? savedResets
-    : [];
 
   pushSubscriptions = Array.isArray(savedPushSubscriptions)
     ? savedPushSubscriptions.map((item) => {
@@ -515,32 +484,6 @@ function saveStates() {
   return writeJson(STATES_FILE, userStates);
 }
 
-function savePasswordResets() {
-  if (SUPABASE_CONFIGURED) {
-    const rows = passwordResets.map((item) => ({
-      token_hash: item.tokenHash,
-      user_id: item.userId,
-      expires_at: new Date(item.expiresAt).toISOString(),
-      used_at: item.usedAt || null
-    }));
-
-    if (!rows.length) return Promise.resolve();
-
-    return supabaseRequest(
-      'mifacu_password_resets?on_conflict=token_hash',
-      {
-        method: 'POST',
-        headers: {
-          Prefer: 'resolution=merge-duplicates,return=minimal'
-        },
-        body: JSON.stringify(rows)
-      }
-    ).then(() => undefined);
-  }
-
-  return writeJson(PASSWORD_RESETS_FILE, passwordResets);
-}
-
 async function persistPushSubscription(record) {
   if (SUPABASE_CONFIGURED) {
     await supabaseRequest(
@@ -586,51 +529,6 @@ async function removePushSubscriptions(endpoints) {
   }
 
   await writeJson(PUSH_SUBSCRIPTIONS_FILE, pushSubscriptions);
-}
-
-function resetTokenHash(token) {
-  return createHash('sha256')
-    .update(String(token))
-    .digest('hex');
-}
-
-function cleanPasswordResets() {
-  const now = Date.now();
-  passwordResets = passwordResets.filter(
-    (item) => item.expiresAt > now && !item.usedAt
-  );
-}
-
-async function sendPasswordResetEmail({ email, token, baseUrl }) {
-  const resetUrl = `${baseUrl || APP_URL || 'http://localhost:3030'}/#reset-password=${encodeURIComponent(token)}`;
-
-  if (!BREVO_API_KEY || !BREVO_FROM_EMAIL) {
-    console.log(`Recuperación local para ${email}: ${resetUrl}`);
-    return { delivered: false, resetUrl };
-  }
-
-  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: {
-      'api-key': BREVO_API_KEY,
-      'content-type': 'application/json'
-    },
-    body: JSON.stringify({
-      sender: {
-        name: BREVO_FROM_NAME,
-        email: BREVO_FROM_EMAIL
-      },
-      to: [{ email }],
-      subject: 'Recuperá tu contraseña de MiFacu',
-      textContent: `Usá este enlace para crear una contraseña nueva. Vence en 30 minutos:\n\n${resetUrl}`
-    })
-  });
-
-  if (!response.ok) {
-    throw new Error('No se pudo enviar el correo de recuperación.');
-  }
-
-  return { delivered: true };
 }
 
 function normalizeState(value) {
@@ -2006,89 +1904,6 @@ const server = http.createServer(
             'set-cookie': sessionCookie(sid)
           }
         );
-      }
-
-      if (
-        url.pathname === '/api/auth/forgot-password' &&
-        req.method === 'POST'
-      ) {
-        const body = await readBody(req);
-        const email = String(body.email || '').trim().toLowerCase();
-        const user = users.find((candidate) => candidate.email === email);
-
-        cleanPasswordResets();
-
-        // La respuesta es igual exista o no la cuenta para no revelar emails.
-        if (user) {
-          const token = randomBytes(32).toString('base64url');
-          passwordResets.push({
-            tokenHash: resetTokenHash(token),
-            userId: user.id,
-            expiresAt: Date.now() + 30 * 60 * 1000
-          });
-          await savePasswordResets();
-          const requestBaseUrl = APP_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host || 'localhost:3030'}`;
-          const delivery = await sendPasswordResetEmail({
-            email,
-            token,
-            baseUrl: requestBaseUrl
-          });
-
-          return sendJson(res, 200, {
-            ok: true,
-            delivered: delivery.delivered,
-            ...(!delivery.delivered && !IS_PRODUCTION
-              ? { developmentResetUrl: delivery.resetUrl }
-              : {})
-          });
-        }
-
-        return sendJson(res, 200, { ok: true, delivered: false });
-      }
-
-      if (
-        url.pathname === '/api/auth/reset-password' &&
-        req.method === 'POST'
-      ) {
-        const body = await readBody(req);
-        const token = String(body.token || '');
-        const password = String(body.password || '');
-
-        if (password.length < 8) {
-          return sendJson(res, 400, {
-            error: 'La contraseña debe tener al menos 8 caracteres.'
-          });
-        }
-
-        cleanPasswordResets();
-        const reset = passwordResets.find(
-          (item) => item.tokenHash === resetTokenHash(token)
-        );
-
-        if (!reset || reset.expiresAt <= Date.now()) {
-          return sendJson(res, 400, {
-            error: 'El enlace de recuperación venció o ya fue utilizado.'
-          });
-        }
-
-        const user = users.find((candidate) => candidate.id === reset.userId);
-
-        if (!user) {
-          return sendJson(res, 400, {
-            error: 'No se encontró la cuenta.'
-          });
-        }
-
-        user.passwordHash = hashPassword(password);
-        reset.usedAt = new Date().toISOString();
-        await Promise.all([saveUsers(), savePasswordResets()]);
-        passwordResets = passwordResets.filter((item) => item !== reset);
-
-        for (const [sid, session] of sessions.entries()) {
-          if (session.userId === user.id) sessions.delete(sid);
-        }
-
-        return sendJson(res, 200, { ok: true });
       }
 
       if (

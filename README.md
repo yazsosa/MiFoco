@@ -33,8 +33,6 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 - `POST /api/auth/register`
 - `POST /api/auth/login`
 - `POST /api/auth/logout`
-- `POST /api/auth/forgot-password`
-- `POST /api/auth/reset-password`
 - `GET /api/me`
 - `PUT /api/profile`
 - `GET /api/state`
@@ -75,7 +73,3 @@ Para activarlo en producción:
 3. En Render configurá `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_TIME_ZONE` y, si querés cambiar las 9:00 predeterminadas, `PUSH_DELIVERY_HOUR`.
 
 `VAPID_SUBJECT` debe ser un contacto válido, por ejemplo `mailto:tu-email@example.com`, y las claves VAPID deben mantenerse estables: cambiarlas invalida las suscripciones existentes.
-
-### Recuperación de contraseña
-
-Ejecutá `backend/supabase-password-resets.sql` en el SQL Editor de Supabase. En Render configurá `APP_URL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` y `BREVO_FROM_NAME` como variables privadas. Sin Brevo, el entorno local muestra el enlace de recuperación para probarlo; en producción nunca se muestra ese enlace.
