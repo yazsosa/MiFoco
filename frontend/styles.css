@@ -2180,8 +2180,22 @@ dialog::backdrop {
     flex-direction: column;
   }
 
+  .weekly-schedule-panel {
+    overscroll-behavior-inline: contain;
+    scroll-snap-type: x proximity;
+  }
+
   .weekly-schedule {
-    min-width: 720px;
+    grid-auto-columns: min(82vw, 280px);
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    min-width: 100%;
+    width: max-content;
+  }
+
+  .schedule-day {
+    min-height: 0;
+    scroll-snap-align: start;
   }
 }
 
