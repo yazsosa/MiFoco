@@ -1114,6 +1114,61 @@ const calendarColor = (type) => {
       CALENDAR_CATEGORIES.otro.color;
 };
 
+function calendarColorRows() {
+  return Object.entries(CALENDAR_CATEGORIES)
+    .map(
+      ([key, category]) => `
+        <label class="color-row calendar-color-choice">
+          <span class="color-name">
+            <i
+              class="color-preview"
+              style="background:${calendarColor(key)}"
+            ></i>
+            ${escapeHtml(category.label)}
+          </span>
+          <input
+            class="calendar-color-input"
+            type="color"
+            value="${calendarColor(key)}"
+            data-calendar-color="${key}"
+            aria-label="Color para ${escapeHtml(category.label)}"
+          >
+        </label>
+      `
+    )
+    .join('');
+}
+
+function ensureCalendarColorControls() {
+  if ($('#calendar-page-colors')) return;
+
+  const toolbar = document.querySelector(
+    '#page-calendar .calendar-toolbar'
+  );
+
+  toolbar?.insertAdjacentHTML(
+    'afterend',
+    `
+      <section class="calendar-color-customizer" aria-labelledby="calendar-colors-title">
+        <div class="calendar-color-heading">
+          <div>
+            <h3 id="calendar-colors-title">Colores del calendario</h3>
+            <small>Elegí libremente un color para cada categoría.</small>
+          </div>
+          <button
+            class="button"
+            type="button"
+            data-action="reset-calendar-colors"
+          >
+            Restaurar
+          </button>
+        </div>
+        <div id="calendar-page-colors" class="calendar-color-grid"></div>
+      </section>
+    `
+  );
+}
+
 function statusEntries() {
   const custom = state?.career?.statuses;
 
@@ -1154,6 +1209,24 @@ const daysUntil = (date) => {
     (new Date(`${date}T00:00:00`) - today) / 86400000
   );
 };
+
+function upcomingEventTime(event) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(event?.date || '')) {
+    return null;
+  }
+
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(event?.time || '')
+    ? event.time
+    : '23:59';
+  const value = new Date(`${event.date}T${time}:59`).getTime();
+
+  return Number.isFinite(value) ? value : null;
+}
+
+function isUpcomingEvent(event, now = new Date()) {
+  const value = upcomingEventTime(event);
+  return value !== null && value >= now.getTime();
+}
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -2864,9 +2937,11 @@ function renderDashboard() {
           .join('')
       : '<div class="empty">No hay materias marcadas como cursando.</div>';
 
-  const events = [...state.events]
+  const now = new Date();
+  const events = state.events
+    .filter((event) => isUpcomingEvent(event, now))
     .sort((a, b) =>
-      a.date.localeCompare(b.date)
+      upcomingEventTime(a) - upcomingEventTime(b)
     )
     .slice(0, 3);
 
@@ -3061,8 +3136,13 @@ function subjectCard(subject) {
 }
 
 function renderCalendar() {
+  ensureCalendarColorControls();
+
   const filter =
     $('#event-filter')?.value || 'all';
+
+  $('#calendar-page-colors').innerHTML =
+    calendarColorRows();
 
   const year =
     calendarCursor.getFullYear();
@@ -5946,7 +6026,10 @@ async function submitProfile() {
 }
 
 function notificationCandidates() {
+  const now = new Date();
+
   return state.events
+    .filter((event) => isUpcomingEvent(event, now))
     .map((event) => ({
       event,
       days: daysUntil(event.date)

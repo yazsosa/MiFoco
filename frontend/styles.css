@@ -1337,6 +1337,45 @@ dialog::backdrop {
   margin-bottom: 22px;
 }
 
+.calendar-color-customizer {
+  margin: -4px 0 22px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.calendar-color-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.calendar-color-heading h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+}
+
+.calendar-color-heading small {
+  color: var(--muted);
+}
+
+.calendar-color-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.calendar-color-grid .calendar-color-choice {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
 .calendar-month-nav,
 .calendar-actions {
   display: flex;
@@ -1721,6 +1760,19 @@ dialog::backdrop {
   }
 
   .calendar-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .calendar-color-heading {
+    align-items: flex-start;
+  }
+
+  .calendar-color-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .calendar-color-grid .calendar-color-choice {
     align-items: flex-start;
     flex-direction: column;
   }

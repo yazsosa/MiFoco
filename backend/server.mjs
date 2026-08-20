@@ -922,6 +922,7 @@ function pushDateParts(value = new Date()) {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
+      minute: '2-digit',
       hourCycle: 'h23'
     }).formatToParts(value);
     const part = (type) => parts.find((item) => item.type === type)?.value || '';
@@ -930,11 +931,18 @@ function pushDateParts(value = new Date()) {
       year: part('year'),
       month: part('month'),
       day: part('day'),
-      hour: Number(part('hour') || 0)
+      hour: Number(part('hour') || 0),
+      minute: Number(part('minute') || 0)
     };
   } catch {
     const [year, month, day] = value.toISOString().slice(0, 10).split('-');
-    return { year, month, day, hour: value.getUTCHours() };
+    return {
+      year,
+      month,
+      day,
+      hour: value.getUTCHours(),
+      minute: value.getUTCMinutes()
+    };
   }
 }
 
@@ -953,7 +961,21 @@ function pushDaysUntil(date, today) {
   return Math.round((targetTime - todayTime) / 86400000);
 }
 
-function pushReminderKeysForUser(userId, today) {
+function pushEventHasPassed(event, today, nowParts) {
+  if (event?.date < today) return true;
+  if (event?.date > today) return false;
+
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(
+    String(event?.time || '')
+  );
+  if (!match) return false;
+
+  const eventMinutes = Number(match[1]) * 60 + Number(match[2]);
+  const nowMinutes = nowParts.hour * 60 + nowParts.minute;
+  return eventMinutes < nowMinutes;
+}
+
+function pushReminderKeysForUser(userId, today, nowParts) {
   const current = userStates[userId];
   if (!current) return [];
 
@@ -962,6 +984,7 @@ function pushReminderKeysForUser(userId, today) {
 
   for (const study of normalized.studyPlans || []) {
     for (const event of study.events || []) {
+      if (pushEventHasPassed(event, today, nowParts)) continue;
       const days = pushDaysUntil(event?.date, today);
       if (days === null || days < 0 || days > 14) continue;
 
@@ -1066,7 +1089,7 @@ async function sendDuePushNotifications() {
       const sentKeys = new Set(
         Array.isArray(record.sentKeys) ? record.sentKeys : []
       );
-      const pendingKeys = pushReminderKeysForUser(record.userId, today)
+      const pendingKeys = pushReminderKeysForUser(record.userId, today, nowParts)
         .filter((key) => !sentKeys.has(key));
 
       if (!pendingKeys.length) continue;
