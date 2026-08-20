@@ -329,12 +329,12 @@ function renderSharedError(message) {
     <div class="shared-shell">
       <div class="shared-brand">
         <span class="brand-mark">MF</span>
-        <strong>MiFacu</strong>
+        <strong>MiFoco</strong>
       </div>
       <section class="shared-card shared-error">
         <h1>Enlace no disponible</h1>
         <p>${escapeHtml(message)}</p>
-        <a class="button" href="/">Ir a MiFacu</a>
+        <a class="button" href="/">Ir a MiFoco</a>
       </section>
     </div>
   `;
@@ -377,7 +377,7 @@ function renderSharedView(shared) {
         </div>
         <div class="shared-import-actions">
           <button class="button primary" type="button" data-action="save-shared">
-            Guardar en mi MiFacu
+            Guardar en mi MiFoco
           </button>
           <small id="shared-import-status" class="muted">Solo se compartirán las materias, sin notas ni estados.</small>
         </div>
@@ -421,7 +421,7 @@ function renderSharedView(shared) {
         </div>
         <div class="shared-import-actions">
           <button class="button primary" type="button" data-action="save-shared">
-            Guardar en mi MiFacu
+            Guardar en mi MiFoco
           </button>
           <small id="shared-import-status" class="muted">Se guardará como un apunte independiente, sin datos ni notas de la otra persona.</small>
         </div>
@@ -442,7 +442,7 @@ function renderSharedView(shared) {
         </div>
         <div class="shared-import-actions">
           <button class="button primary" type="button" data-action="save-shared">
-            Guardar en mi MiFacu
+            Guardar en mi MiFoco
           </button>
           <small id="shared-import-status" class="muted">Se agregará a tu estudio activo sin borrar tus datos.</small>
         </div>
@@ -472,7 +472,7 @@ function renderSharedView(shared) {
       </section>
     `;
 
-  document.title = `${shared.title || 'Compartido'} · MiFacu`;
+  document.title = `${shared.title || 'Compartido'} · MiFoco`;
   $('#auth-view')?.classList.add('hidden');
   $('#app-view')?.classList.add('hidden');
   view.classList.remove('hidden');
@@ -480,7 +480,7 @@ function renderSharedView(shared) {
     <div class="shared-shell">
       <div class="shared-brand">
         <span class="brand-mark">MF</span>
-        <strong>MiFacu</strong>
+        <strong>MiFoco</strong>
       </div>
       ${content}
       <p class="shared-footnote">Este contenido fue compartido como solo lectura.${shared.expiresAt ? ` Disponible hasta el ${escapeHtml(formatShareDate(shared.expiresAt))}.` : ''}</p>
@@ -2286,7 +2286,7 @@ function navigate(page, { updateUrl = true } = {}) {
       stats: 'Estadísticas',
       settings: 'Configuración',
       profile: 'Mi perfil'
-    }[page] || 'MiFacu';
+    }[page] || 'MiFoco';
 
   renderAll();
 }
@@ -3595,7 +3595,7 @@ async function downloadNoteFile(id) {
     const objectUrl = URL.createObjectURL(blob);
     const storageLink = document.createElement('a');
     storageLink.href = objectUrl;
-    storageLink.download = note.fileName || 'archivo-mifacu';
+    storageLink.download = note.fileName || 'archivo-mifoco';
     storageLink.rel = 'noopener';
     document.body.append(storageLink);
     storageLink.click();
@@ -3606,7 +3606,7 @@ async function downloadNoteFile(id) {
 
   const link = document.createElement('a');
   link.href = note.fileData;
-  link.download = note.fileName || 'archivo-mifacu';
+  link.download = note.fileName || 'archivo-mifoco';
   link.rel = 'noopener';
   document.body.append(link);
   link.click();
@@ -4127,8 +4127,8 @@ function ensureInstallButton() {
   button.type = 'button';
   button.className = 'install-app-button';
   button.dataset.action = 'install-app';
-  button.title = 'Instalar MiFacu como aplicación';
-  button.setAttribute('aria-label', 'Instalar MiFacu como aplicación');
+  button.title = 'Instalar MiFoco como aplicación';
+  button.setAttribute('aria-label', 'Instalar MiFoco como aplicación');
   button.innerHTML = '<span class="install-app-icon" aria-hidden="true">⇩</span><span>Instalar</span>';
   notificationMenu.insertAdjacentElement('beforebegin', button);
 }
@@ -4166,7 +4166,7 @@ async function installApp() {
 
     if (isIos) {
       alert(
-        'En iPhone: abr\u00ed MiFacu en Safari, toc\u00e1 Compartir y eleg\u00ed \u00abAgregar a Inicio\u00bb.'
+        'En iPhone: abr\u00ed MiFoco en Safari, toc\u00e1 Compartir y eleg\u00ed \u00abAgregar a Inicio\u00bb.'
       );
       return;
     }
@@ -4177,7 +4177,7 @@ async function installApp() {
       );
       return;
     }
-    alert('En el navegador, abrí el menú y elegí «Instalar MiFacu» o «Agregar a pantalla de inicio».');
+    alert('En el navegador, abrí el menú y elegí «Instalar MiFoco» o «Agregar a pantalla de inicio».');
     return;
   }
 
@@ -6219,7 +6219,7 @@ function paintPushNotificationSettings() {
   }
 
   if (!pushConfig.enabled) {
-    text.textContent = 'Los avisos con MiFacu abierto siguen disponibles. Para recibirlos con la aplicación cerrada falta configurar Web Push en el servidor.';
+    text.textContent = 'Los avisos con MiFoco abierto siguen disponibles. Para recibirlos con la aplicación cerrada falta configurar Web Push en el servidor.';
     button.textContent = 'Configuración pendiente';
     button.disabled = true;
     return;
@@ -6236,14 +6236,14 @@ function paintPushNotificationSettings() {
 
   if (pushSubscriptionActive) {
     text.textContent = pushStatusError ||
-      'Este dispositivo recibirá recordatorios aunque MiFacu esté cerrada.';
+      'Este dispositivo recibirá recordatorios aunque MiFoco esté cerrada.';
     button.dataset.action = 'disable-notifications';
     button.textContent = 'Desactivar notificaciones';
     return;
   }
 
   text.textContent = pushStatusError ||
-    'Activá este dispositivo para recibir recordatorios aunque MiFacu esté cerrada.';
+    'Activá este dispositivo para recibir recordatorios aunque MiFoco esté cerrada.';
   button.dataset.action = 'enable-notifications';
   button.textContent = 'Activar notificaciones';
 }
@@ -6307,9 +6307,9 @@ async function showLocalReminder(event, days) {
 
   try {
     const registration = await ensurePushServiceWorker();
-    await registration.showNotification('MiFacu', options);
+    await registration.showNotification('MiFoco', options);
   } catch {
-    try { new Notification('MiFacu', options); } catch {}
+    try { new Notification('MiFoco', options); } catch {}
   }
 }
 
@@ -6793,7 +6793,7 @@ document.addEventListener(
           URL.createObjectURL(blob);
 
         link.download =
-          'mifacu-respaldo.json';
+          'mifoco-respaldo.json';
 
         link.click();
         URL.revokeObjectURL(link.href);
@@ -7112,7 +7112,7 @@ async function boot() {
 
   } catch (error) {
     $('#auth-error').textContent =
-      'No pudimos cargar MiFacu. Intentá nuevamente en unos segundos.';
+      'No pudimos cargar MiFoco. Intentá nuevamente en unos segundos.';
 
     showAuth('login');
   }

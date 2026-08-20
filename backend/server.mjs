@@ -1001,8 +1001,8 @@ function pushReminderKeysForUser(userId, today, nowParts) {
 
 function genericPushPayload(today) {
   return {
-    title: 'MiFacu',
-    body: 'Tenés recordatorios académicos pendientes. Abrí MiFacu para verlos.',
+    title: 'MiFoco',
+    body: 'Tenés recordatorios académicos pendientes. Abrí MiFoco para verlos.',
     icon: '/icon.svg',
     badge: '/icon.svg',
     tag: `mifacu-recordatorios-${today}`,
@@ -1309,7 +1309,7 @@ async function runAssistant({ action, title, text }) {
           content: [
             {
               type: 'input_text',
-              text: 'Sos el asistente académico de MiFacu. Respondé siempre en español, de forma clara y útil. Trabajá únicamente con el contenido proporcionado y avisá si falta información.'
+              text: 'Sos el asistente académico de MiFoco. Respondé siempre en español, de forma clara y útil. Trabajá únicamente con el contenido proporcionado y avisá si falta información.'
             }
           ]
         },
@@ -1815,7 +1815,7 @@ const server = http.createServer(
 
         const delivered = await sendPushMessage(record, {
           ...genericPushPayload(pushToday()),
-          body: 'Las notificaciones de MiFacu están activadas.',
+          body: 'Las notificaciones de MiFoco están activadas.',
           tag: 'mifacu-prueba'
         });
 
@@ -2525,7 +2525,7 @@ startPushScheduler();
 
 server.listen(PORT, HOST, () => {
   console.log(
-    `MiFacu listo en http://${HOST}:${PORT} · almacenamiento: ${
+    `MiFoco listo en http://${HOST}:${PORT} · almacenamiento: ${
       STORAGE_CONFIGURED ? 'Supabase + Storage' : SUPABASE_CONFIGURED ? 'Supabase' : 'local'
     }`
   );

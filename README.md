@@ -1,4 +1,4 @@
-# MiFacu — frontend + backend
+# MiFoco — frontend + backend
 
 Primera base full-stack de la aplicación académica.
 
@@ -50,7 +50,7 @@ El backend puede guardar los datos en Supabase cuando recibe las variables `SUPA
 
 ### Contenido compartido
 
-Desde MiFacu se puede compartir un plan de estudios, un horario o un material mediante un enlace de solo lectura. Los materiales compartidos conservan la materia, la unidad, las etiquetas, el contenido editable y el archivo adjunto, si existe. Quien recibe el enlace puede guardarlo como una copia independiente dentro de su estudio activo; los cambios posteriores de una cuenta no modifican la copia de la otra.
+Desde MiFoco se puede compartir un plan de estudios, un horario o un material mediante un enlace de solo lectura. Los materiales compartidos conservan la materia, la unidad, las etiquetas, el contenido editable y el archivo adjunto, si existe. Quien recibe el enlace puede guardarlo como una copia independiente dentro de su estudio activo; los cambios posteriores de una cuenta no modifican la copia de la otra.
 
 Los enlaces nuevos tienen vencimiento autom&aacute;tico de 7, 30 o 90 d&iacute;as. La persona que los crea puede copiarlos y revocarlos desde la secci&oacute;n **Compartidos**; una vez vencidos o revocados, tanto la vista como la descarga dejan de estar disponibles. Los enlaces creados antes de esta mejora se conservan sin vencimiento para no romperlos, pero tambi&eacute;n pueden revocarse.
 
@@ -64,7 +64,7 @@ La API protege el estado, el perfil y las suscripciones por dispositivo con la s
 
 ### Notificaciones Web Push
 
-Cuando Web Push está configurado, MiFacu revisa los eventos cada minuto y, desde las 9:00 en la zona horaria elegida, envía como máximo un aviso genérico por dispositivo y por día, incluso si la aplicación está cerrada. Los títulos, materias, fechas y horarios no se incluyen en el mensaje externo: se consultan únicamente al abrir el calendario de MiFacu. Sin configuración VAPID, continúan funcionando los avisos locales mientras la aplicación está abierta.
+Cuando Web Push está configurado, MiFoco revisa los eventos cada minuto y, desde las 9:00 en la zona horaria elegida, envía como máximo un aviso genérico por dispositivo y por día, incluso si la aplicación está cerrada. Los títulos, materias, fechas y horarios no se incluyen en el mensaje externo: se consultan únicamente al abrir el calendario de MiFoco. Sin configuración VAPID, continúan funcionando los avisos locales mientras la aplicación está abierta.
 
 Para activarlo en producción:
 
