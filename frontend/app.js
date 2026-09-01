@@ -60,8 +60,12 @@ const PARTIAL_TYPES = [
   ['recovery1', 'Recuperatorio 1'],
   ['recovery2', 'Recuperatorio 2'],
   ['flotante', 'Flotante'],
+  ['tp', 'Entrega de TP'],
+  ['oral', 'Oral'],
   ['other', 'Otra evaluación']
 ];
+
+const COURSEWORK_TYPES = new Set(['tp', 'oral']);
 
 const ACADEMIC_CATALOG = [
   {
@@ -2419,13 +2423,31 @@ function ensurePartialsPage() {
           <div>
             <p class="eyebrow">Evaluaciones</p>
             <h2>Parciales</h2>
-            <p class="lead">Cargá cada parcial por separado. Las notas más altas aparecen primero y la nota final de la cursada se guarda en la materia.</p>
+            <p class="lead">Organizá parciales, recuperatorios, entregas y orales por materia.</p>
           </div>
           <button class="button primary" data-action="new-partial">+ Agregar parcial</button>
         </div>
-        <section class="panel">
-          <div id="partials-list" class="partials-list"></div>
-        </section>
+        <div class="evaluation-sections">
+          <section class="panel">
+            <div class="panel-title">
+              <div>
+                <h3>Parciales y recuperatorios</h3>
+                <small>Las notas más altas aparecen primero.</small>
+              </div>
+            </div>
+            <div id="partials-list" class="partials-list"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title">
+              <div>
+                <h3>Trabajos prácticos y orales</h3>
+                <small>Registrá entregas, exposiciones y sus notas.</small>
+              </div>
+              <button class="button" data-action="new-coursework">+ Agregar TP u oral</button>
+            </div>
+            <div id="coursework-list" class="partials-list"></div>
+          </section>
+        </div>
       </section>
     `);
   }
@@ -2441,48 +2463,76 @@ function ensurePartialsPage() {
   }
 }
 
-function renderPartials() {
-  const list = $('#partials-list');
+function sortedPartials(partials) {
+  return [...partials].sort((a, b) => {
+    const gradeA = numberOrNull(a.grade);
+    const gradeB = numberOrNull(b.grade);
 
-  if (!list || !state) return;
+    if (gradeA !== null || gradeB !== null) {
+      if (gradeA === null) return 1;
+      if (gradeB === null) return -1;
+      if (gradeA !== gradeB) return gradeB - gradeA;
+    }
 
-  const partials = Array.isArray(state.partials)
-    ? [...state.partials].sort((a, b) => {
-        const gradeA = numberOrNull(a.grade);
-        const gradeB = numberOrNull(b.grade);
+    return String(b.date || '').localeCompare(String(a.date || ''));
+  });
+}
 
-        if (gradeA !== null || gradeB !== null) {
-          if (gradeA === null) return 1;
-          if (gradeB === null) return -1;
-          if (gradeA !== gradeB) return gradeB - gradeA;
-        }
+function partialCard(partial) {
+  return `
+    <article class="partial-card">
+      <div class="partial-card-main">
+        <p class="eyebrow">${escapeHtml(partial.title || 'Evaluación')}</p>
+        <h3>${escapeHtml(subjectName(partial.subjectId))}</h3>
+        <div class="partial-meta">
+          <span>${partial.date ? escapeHtml(longDate(partial.date)) : 'Sin fecha'}</span>
+          ${partial.note ? `<span>${escapeHtml(partial.note)}</span>` : ''}
+        </div>
+      </div>
+      <div class="partial-card-grade">
+        <small>Nota</small>
+        <strong>${partial.grade ?? '—'}</strong>
+      </div>
+      <div class="partial-card-actions">
+        <button class="text-button" data-action="edit-partial" data-id="${escapeHtml(partial.id)}">Editar</button>
+        <button class="text-button danger-button" data-action="delete-partial" data-id="${escapeHtml(partial.id)}">Eliminar</button>
+      </div>
+    </article>
+  `;
+}
 
-        return String(b.date || '').localeCompare(String(a.date || ''));
-      })
-    : [];
-
+function renderEvaluationList(list, partials, emptyMessage) {
   list.innerHTML = partials.length
-    ? partials.map((partial) => `
-        <article class="partial-card">
-          <div class="partial-card-main">
-            <p class="eyebrow">${escapeHtml(partial.title || 'Parcial')}</p>
-            <h3>${escapeHtml(subjectName(partial.subjectId))}</h3>
-            <div class="partial-meta">
-              <span>${partial.date ? escapeHtml(longDate(partial.date)) : 'Sin fecha'}</span>
-              ${partial.note ? `<span>${escapeHtml(partial.note)}</span>` : ''}
-            </div>
-          </div>
-          <div class="partial-card-grade">
-            <small>Nota</small>
-            <strong>${partial.grade ?? '—'}</strong>
-          </div>
-          <div class="partial-card-actions">
-            <button class="text-button" data-action="edit-partial" data-id="${escapeHtml(partial.id)}">Editar</button>
-            <button class="text-button danger-button" data-action="delete-partial" data-id="${escapeHtml(partial.id)}">Eliminar</button>
-          </div>
-        </article>
-      `).join('')
-    : '<div class="empty">Todavía no hay parciales cargados.</div>';
+    ? partials.map(partialCard).join('')
+    : `<div class="empty">${escapeHtml(emptyMessage)}</div>`;
+}
+
+function renderPartials() {
+  const partialsList = $('#partials-list');
+  const courseworkList = $('#coursework-list');
+
+  if (!partialsList || !courseworkList || !state) return;
+
+  const partials = sortedPartials(
+    Array.isArray(state.partials) ? state.partials : []
+  );
+  const coursework = partials.filter(
+    (partial) => COURSEWORK_TYPES.has(partialTypeValue(partial))
+  );
+  const exams = partials.filter(
+    (partial) => !COURSEWORK_TYPES.has(partialTypeValue(partial))
+  );
+
+  renderEvaluationList(
+    partialsList,
+    exams,
+    'Todavía no hay parciales cargados.'
+  );
+  renderEvaluationList(
+    courseworkList,
+    coursework,
+    'Todavía no hay trabajos prácticos ni orales cargados.'
+  );
 }
 
 function partialTypeValue(partial = {}) {
@@ -2492,6 +2542,8 @@ function partialTypeValue(partial = {}) {
 
   const title = String(partial.title || '').toLowerCase();
 
+  if (title.includes('oral')) return 'oral';
+  if (title.includes('trabajo práctico') || title.includes('trabajo practico') || /\btp\b/.test(title)) return 'tp';
   if (title.includes('flotant')) return 'flotante';
   if (title.includes('recuper') && title.includes('2')) return 'recovery2';
   if (title.includes('recuper')) return 'recovery1';
@@ -2502,15 +2554,18 @@ function partialTypeValue(partial = {}) {
   return 'other';
 }
 
-function openPartialForm(id = null) {
+function openPartialForm(id = null, defaultType = 'partial1') {
+  const defaultTitle =
+    PARTIAL_TYPES.find(([value]) => value === defaultType)?.[1] ||
+    'Evaluación';
   const partial = id
     ? state.partials.find((item) => item.id === id)
     : {
-        title: 'Parcial 1',
-        type: 'partial1',
+        title: defaultTitle,
+        type: defaultType,
         subjectId: '',
         date: '',
-        attempt: 'Primer parcial',
+        attempt: defaultTitle,
         grade: '',
         note: ''
       };
@@ -2518,7 +2573,11 @@ function openPartialForm(id = null) {
   if (!partial) return;
 
   openDialog(
-    id ? 'Editar evaluación' : 'Agregar evaluación',
+    id
+      ? 'Editar evaluación'
+      : COURSEWORK_TYPES.has(defaultType)
+      ? 'Agregar trabajo u oral'
+      : 'Agregar evaluación',
     `
       <form id="partial-form">
         <div class="field">
@@ -2556,7 +2615,7 @@ function openPartialForm(id = null) {
         </div>
         <div class="dialog-actions">
           <button type="button" class="button" data-action="close-dialog">Cancelar</button>
-          <button class="button primary">Guardar parcial</button>
+          <button class="button primary">Guardar evaluación</button>
         </div>
       </form>
     `
@@ -6698,6 +6757,10 @@ document.addEventListener(
 
       if (action === 'new-partial') {
         openPartialForm();
+      }
+
+      if (action === 'new-coursework') {
+        openPartialForm(null, 'tp');
       }
 
       if (action === 'edit-partial') {

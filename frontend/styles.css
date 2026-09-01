@@ -2296,6 +2296,15 @@ dialog::backdrop {
   background: var(--soft);
 }
 
+.evaluation-sections {
+  display: grid;
+  gap: 18px;
+}
+
+.evaluation-sections .panel-title {
+  align-items: center;
+}
+
 .partials-list {
   display: grid;
   gap: 10px;
@@ -2359,6 +2368,15 @@ dialog::backdrop {
 }
 
 @media (max-width: 700px) {
+  .evaluation-sections .panel-title {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .evaluation-sections .panel-title .button {
+    width: 100%;
+  }
+
   .partial-card {
     grid-template-columns: 1fr auto;
   }
