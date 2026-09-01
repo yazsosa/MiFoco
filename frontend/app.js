@@ -1114,6 +1114,33 @@ const calendarColor = (type) => {
       CALENDAR_CATEGORIES.otro.color;
 };
 
+const eventColor = (event) => {
+  const selected = event?.color;
+
+  return /^#[0-9a-f]{6}$/i.test(selected || '')
+    ? selected
+    : calendarColor(event?.type);
+};
+
+function normalizeCalendarEvents(events) {
+  const usedIds = new Set();
+
+  return (Array.isArray(events) ? events : []).map((event) => {
+    let id = String(event?.id || '').trim();
+
+    if (!id || usedIds.has(id)) {
+      id = `e-${crypto.randomUUID()}`;
+    }
+
+    usedIds.add(id);
+
+    return {
+      ...(event && typeof event === 'object' ? event : {}),
+      id
+    };
+  });
+}
+
 function calendarColorRows() {
   return Object.entries(CALENDAR_CATEGORIES)
     .map(
@@ -1401,9 +1428,7 @@ function ensureCareer() {
     subjects: Array.isArray(study?.subjects)
       ? study.subjects
       : [],
-    events: Array.isArray(study?.events)
-      ? study.events
-      : [],
+    events: normalizeCalendarEvents(study?.events),
     notes: Array.isArray(study?.notes)
       ? study.notes
       : [],
@@ -2957,7 +2982,7 @@ function eventRow(event) {
   return `
     <div
       class="event-row"
-      style="--event-color:${calendarColor(event.type)}"
+      style="--event-color:${eventColor(event)}"
     >
       <div class="date-tile">
         <b>${String(date.getDate()).padStart(2, '0')}</b>
@@ -3204,7 +3229,7 @@ function renderCalendar() {
               (event) =>
                 `<i
                   class="day-event-line"
-                  style="background:${calendarColor(event.type)}"
+                  style="background:${eventColor(event)}"
                 ></i>`
             )
             .join('')}
@@ -3252,7 +3277,7 @@ function renderCalendar() {
               <button
                 class="text-button calendar-delete"
                 data-action="delete-event"
-                data-id="${event.id}"
+                data-id="${escapeHtml(event.id)}"
               >
                 Eliminar
               </button>
@@ -5098,6 +5123,24 @@ function openEventForm() {
           </div>
 
           <div class="field">
+            <label for="event-color">
+              Color
+            </label>
+
+            <div class="event-color-field">
+              <input
+                class="calendar-color-input"
+                id="event-color"
+                type="color"
+                value="${calendarColor('parcial')}"
+                data-customized="false"
+                aria-label="Color del evento"
+              >
+              <small>Elegí el color que tendrá este evento.</small>
+            </div>
+          </div>
+
+          <div class="field full">
             <label for="event-subject">
               Materia
             </label>
@@ -5720,12 +5763,50 @@ async function submitEvent() {
     subjectId: $('#event-subject').value,
     date: $('#event-date').value,
     time: $('#event-time').value,
+    color: $('#event-color').value,
     reminder: '14 días antes'
   });
 
   await save();
   closeDialog();
   renderAll();
+}
+
+async function deleteEvent(id) {
+  const normalizedId = String(id || '');
+  const calendarEvent = state.events.find(
+    (item) => String(item.id) === normalizedId
+  );
+
+  if (!calendarEvent) {
+    throw new Error('No se encontró el evento que querés eliminar.');
+  }
+
+  if (!window.confirm(`¿Querés eliminar "${calendarEvent.title || 'este evento'}"?`)) {
+    return;
+  }
+
+  const previousEvents = state.events;
+  state.events = state.events.filter(
+    (item) => String(item.id) !== normalizedId
+  );
+
+  try {
+    await save();
+
+    if (state.events.some(
+      (item) => String(item.id) === normalizedId
+    )) {
+      throw new Error('El servidor no confirmó la eliminación del evento.');
+    }
+
+    renderAll();
+  } catch (error) {
+    state.events = previousEvents;
+    syncActiveStudy();
+    renderAll();
+    throw error;
+  }
 }
 
 async function submitNote() {
@@ -6739,13 +6820,7 @@ document.addEventListener(
       }
 
       if (action === 'delete-event') {
-        state.events = state.events.filter(
-          (item) =>
-            item.id !== button.dataset.id
-        );
-
-        await save();
-        renderAll();
+        await deleteEvent(button.dataset.id);
       }
 
       if (action === 'delete-note') {
@@ -6880,6 +6955,10 @@ document.addEventListener(
 document.addEventListener(
   'input',
   (event) => {
+    if (event.target.id === 'event-color') {
+      event.target.dataset.customized = 'true';
+    }
+
     if (
       event.target.matches(
         '#subject-search, #note-search, #project-search, #assistant-search'
@@ -6941,6 +7020,14 @@ document.addEventListener(
         'hidden',
         event.target.value !== 'other'
       );
+    }
+
+    if (id === 'event-type') {
+      const colorInput = $('#event-color');
+
+      if (colorInput?.dataset.customized !== 'true') {
+        colorInput.value = calendarColor(event.target.value);
+      }
     }
 
     const catalogPrefix = id.startsWith('study-')
