@@ -1,7 +1,7 @@
 // Cambiar el nombre de la caché obliga al navegador a instalar la versión
 // nueva después de cada publicación. Así no queda atrapado en una versión
 // anterior de la interfaz.
-const CACHE_NAME = 'mifacu-shell-v16';
+const CACHE_NAME = 'mifacu-shell-v17';
 const APP_SHELL = [
   '/',
   '/index.html',

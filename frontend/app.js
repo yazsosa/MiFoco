@@ -1564,6 +1564,18 @@ function syncActiveStudy() {
   activeStudy.shares = state.shares || [];
 }
 
+function setActiveStudyCollection(key, items) {
+  state[key] = items;
+
+  const study = state.studyPlans.find(
+    (item) => item.id === state.activeStudyId
+  );
+
+  if (study) {
+    study[key] = items;
+  }
+}
+
 function activeStudy() {
   ensureCareer();
 
@@ -2681,9 +2693,11 @@ async function deletePartial(id) {
   }
 
   const previousPartials = state.partials;
-  state.partials = state.partials.filter(
+  const nextPartials = state.partials.filter(
     (item) => String(item.id) !== normalizedId
   );
+
+  setActiveStudyCollection('partials', nextPartials);
 
   try {
     await save();
@@ -2696,8 +2710,7 @@ async function deletePartial(id) {
 
     renderAll();
   } catch (error) {
-    state.partials = previousPartials;
-    syncActiveStudy();
+    setActiveStudyCollection('partials', previousPartials);
     renderAll();
     throw error;
   }
@@ -5900,9 +5913,11 @@ async function deleteEvent(id) {
   }
 
   const previousEvents = state.events;
-  state.events = state.events.filter(
+  const nextEvents = state.events.filter(
     (item) => String(item.id) !== normalizedId
   );
+
+  setActiveStudyCollection('events', nextEvents);
 
   try {
     await save();
@@ -5915,8 +5930,7 @@ async function deleteEvent(id) {
 
     renderAll();
   } catch (error) {
-    state.events = previousEvents;
-    syncActiveStudy();
+    setActiveStudyCollection('events', previousEvents);
     renderAll();
     throw error;
   }
