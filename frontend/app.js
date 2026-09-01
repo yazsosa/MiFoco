@@ -4913,8 +4913,16 @@ function closeDialog() {
 
 function subjectOptions(selectedId = '') {
   return state.subjects
+    .map((subject, index) => ({ subject, index }))
+    .sort((a, b) => {
+      const currentDifference =
+        Number(b.subject.status === 'current') -
+        Number(a.subject.status === 'current');
+
+      return currentDifference || a.index - b.index;
+    })
     .map(
-      (subject) =>
+      ({ subject }) =>
         `<option value="${subject.id}" ${subject.id === selectedId ? 'selected' : ''}>${escapeHtml(
           subject.name
         )}</option>`
