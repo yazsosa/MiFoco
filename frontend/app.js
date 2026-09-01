@@ -1141,6 +1141,25 @@ function normalizeCalendarEvents(events) {
   });
 }
 
+function normalizePartials(partials) {
+  const usedIds = new Set();
+
+  return (Array.isArray(partials) ? partials : []).map((partial) => {
+    let id = String(partial?.id || '').trim();
+
+    if (!id || usedIds.has(id)) {
+      id = `partial-${crypto.randomUUID()}`;
+    }
+
+    usedIds.add(id);
+
+    return {
+      ...(partial && typeof partial === 'object' ? partial : {}),
+      id
+    };
+  });
+}
+
 function calendarColorRows() {
   return Object.entries(CALENDAR_CATEGORIES)
     .map(
@@ -1391,6 +1410,10 @@ function ensureCareer() {
     ? state.schedule
     : [];
 
+  const legacyPartials = Array.isArray(state.partials)
+    ? state.partials
+    : [];
+
   if (!Array.isArray(state.studyPlans) || !state.studyPlans.length) {
     state.studyPlans = [
       {
@@ -1404,7 +1427,7 @@ function ensureCareer() {
         folders: [],
     projects: [],
     schedule: legacySchedule,
-    partials: [],
+    partials: legacyPartials,
     shares: []
       }
     ];
@@ -1443,9 +1466,7 @@ function ensureCareer() {
       : study?.id === activeStudyIdHint
       ? legacySchedule
       : [],
-    partials: Array.isArray(study?.partials)
-      ? study.partials
-      : [],
+    partials: normalizePartials(study?.partials),
     shares: Array.isArray(study?.shares)
       ? study.shares
       : []
@@ -2587,15 +2608,40 @@ async function submitPartial() {
 }
 
 async function deletePartial(id) {
-  const partial = state.partials.find((item) => item.id === id);
+  const normalizedId = String(id || '');
+  const partial = state.partials.find(
+    (item) => String(item.id) === normalizedId
+  );
 
-  if (!partial || !window.confirm(`¿Querés eliminar "${partial.title}"?`)) {
+  if (!partial) {
+    throw new Error('No se encontró el parcial que querés eliminar.');
+  }
+
+  if (!window.confirm(`¿Querés eliminar "${partial.title || 'este parcial'}"?`)) {
     return;
   }
 
-  state.partials = state.partials.filter((item) => item.id !== id);
-  await save();
-  renderAll();
+  const previousPartials = state.partials;
+  state.partials = state.partials.filter(
+    (item) => String(item.id) !== normalizedId
+  );
+
+  try {
+    await save();
+
+    if (state.partials.some(
+      (item) => String(item.id) === normalizedId
+    )) {
+      throw new Error('El servidor no confirmó la eliminación del parcial.');
+    }
+
+    renderAll();
+  } catch (error) {
+    state.partials = previousPartials;
+    syncActiveStudy();
+    renderAll();
+    throw error;
+  }
 }
 
 
